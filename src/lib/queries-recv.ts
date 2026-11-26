@@ -58,27 +58,33 @@ export async function getOldDues(loc: Loc, exec: DbExecutor = db): Promise<OldDu
   });
 }
 
+/** An amount=0 "Advance received" marker rather than a real old due. */
+export function isAdvanceRow(d: { amount: number; note: string | null }) {
+  return d.amount === 0 || (d.note ?? "").toLowerCase().includes("advance");
+}
+
 export async function getOldDuesSummary(loc: Loc, exec: DbExecutor = db) {
   const dues = await getOldDues(loc, exec);
   const total = dues.reduce((s, d) => s + d.amount, 0);
   const paid = dues.reduce((s, d) => s + d.paid, 0);
   const unique = new Set(dues.map((d) => d.customer.trim().toLowerCase())).size;
-  // Net per customer, then only what's still owed. An "Advance received" row
-  // (amount 0, paid = the advance) is money we hold, not a discount on what
-  // other customers owe, so it doesn't shrink the to-collect figure.
-  const byCustomer = new Map<string, number>();
-  for (const d of dues) {
-    const k = d.customer.trim().toLowerCase();
-    byCustomer.set(k, (byCustomer.get(k) ?? 0) + d.due);
-  }
-  const owing = [...byCustomer.values()].filter((v) => v > 0.5);
+  // Real old dues only. An "Advance received" row (amount 0, paid = the
+  // advance) is money a customer paid ahead, not an old due — counting it
+  // made "Still due" go negative. Advances show on Balances / Dashboard.
+  const real = dues.filter((d) => !isAdvanceRow(d));
+  const stillDue = real.reduce((s, d) => s + Math.max(0, d.due), 0);
   return {
     total,
     paid,
     outstanding: total - paid,
     customers: unique,
     count: dues.length,
-    toCollect: owing.reduce((s, v) => s + v, 0),
-    owingCustomers: owing.length,
+    /** Old dues entered / received / still due, advance rows left out. */
+    entered: real.reduce((s, d) => s + d.amount, 0),
+    received: real.reduce((s, d) => s + d.paid, 0),
+    stillDue,
+    owingCustomers: new Set(
+      real.filter((d) => d.due > 0.5).map((d) => d.customer.trim().toLowerCase()),
+    ).size,
   };
 }

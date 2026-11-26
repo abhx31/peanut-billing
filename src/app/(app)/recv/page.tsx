@@ -69,10 +69,10 @@ export default async function ReceivablesPage() {
         <CardContent className="space-y-4">
           <SumGrid
             items={[
-              ["Old dues entered", money(summary.total)],
-              ["Received so far", money(summary.paid)],
-              ["Still due", money(summary.outstanding)],
-              ["Customers", String(summary.customers)],
+              ["Old dues entered", money(summary.entered)],
+              ["Received so far", money(summary.received)],
+              ["Still due", money(summary.stillDue)],
+              ["Customers still owing", String(summary.owingCustomers)],
             ]}
           />
           {dues.length === 0 ? (
@@ -132,9 +132,13 @@ export default async function ReceivablesPage() {
                   <tr className="font-semibold">
                     <td className="py-2 pr-4">Total</td>
                     <td />
-                    <td className="py-2 pr-4 text-right">{money(summary.total)}</td>
-                    <td className="py-2 pr-4 text-right">{money(summary.paid)}</td>
-                    <td className="py-2 pr-4 text-right">{money(summary.outstanding)}</td>
+                    <td className="py-2 pr-4 text-right">
+                      {money(dues.reduce((s, d) => s + d.amount, 0))}
+                    </td>
+                    <td className="py-2 pr-4 text-right">
+                      {money(dues.reduce((s, d) => s + d.paid, 0))}
+                    </td>
+                    <td className="py-2 pr-4 text-right">{money(summary.stillDue)}</td>
                     <td />
                     <td />
                   </tr>
