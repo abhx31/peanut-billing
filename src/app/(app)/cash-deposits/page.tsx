@@ -13,33 +13,39 @@ export default async function CashDepositsPage() {
   const loc = await getCurrentLoc();
   const deposits = await getAllCashDeposits(loc);
   const total = deposits.reduce((s, d) => s + Number(d.amount), 0);
+  // New Mahavir doesn't bank its cash: it hands it to the Main store.
+  const toMain = loc === "NM";
 
   return (
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle>Cash deposits · {locLabel(loc)}</CardTitle>
+          <CardTitle>
+            {toMain ? "Cash given to Main store" : "Cash deposits"} · {locLabel(loc)}
+          </CardTitle>
           <p className="text-sm text-muted-foreground">
-            Every time {locLabel(loc)}&apos;s cash in hand gets physically deposited into the
-            bank, record it here — it moves the amount out of Cash and into Bank / UPI in
-            this store&apos;s Daily ledger from that date onward.
+            {toMain
+              ? "Every time New Mahavir's cash is handed over to the Main store, record it here — it moves the amount out of New Mahavir's Cash and into the Main store's Cash in the Daily ledger from that date onward."
+              : `Every time ${locLabel(loc)}'s cash in hand gets physically deposited into the bank, record it here — it moves the amount out of Cash and into Bank / UPI in this store's Daily ledger from that date onward.`}
           </p>
         </CardHeader>
         <CardContent>
-          <CashDepositDialog mode="add" />
+          <CashDepositDialog mode="add" toMain={toMain} />
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>All deposits</CardTitle>
+          <CardTitle>{toMain ? "All cash given" : "All deposits"}</CardTitle>
           <p className="text-sm text-muted-foreground">
-            Total deposited: <b>{money(total)}</b>
+            {toMain ? "Total given to Main store" : "Total deposited"}: <b>{money(total)}</b>
           </p>
         </CardHeader>
         <CardContent>
           {deposits.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No cash deposits recorded yet.</p>
+            <p className="text-sm text-muted-foreground">
+              {toMain ? "No cash given to Main store yet." : "No cash deposits recorded yet."}
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -69,8 +75,9 @@ export default async function CashDepositsPage() {
                             initialDate={d.date}
                             initialAmount={Number(d.amount)}
                             initialNote={d.note ?? ""}
+                            toMain={toMain}
                           />
-                          <DeleteCashDepositButton id={d.id} amount={d.amount} />
+                          <DeleteCashDepositButton id={d.id} amount={d.amount} toMain={toMain} />
                         </div>
                       </td>
                     </tr>

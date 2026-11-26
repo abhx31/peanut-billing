@@ -20,7 +20,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { today } from "@/lib/format";
 import { addCashDeposit, updateCashDeposit } from "./actions";
 
-type Props =
+type Props = (
   | {
       mode: "add";
     }
@@ -30,7 +30,11 @@ type Props =
       initialDate: string;
       initialAmount: number;
       initialNote: string;
-    };
+    }
+) & {
+  /** New Mahavir: its cash deposits are handed to the Main store, not a bank. */
+  toMain?: boolean;
+};
 
 export function CashDepositDialog(props: Props) {
   const router = useRouter();
@@ -62,7 +66,9 @@ export function CashDepositDialog(props: Props) {
         toast.error(res.error);
         return;
       }
-      toast.success(props.mode === "edit" ? "Deposit updated" : "Deposit recorded");
+      toast.success(
+        props.mode === "edit" ? "Updated" : props.toMain ? "Recorded — sent to Main store" : "Deposit recorded",
+      );
       setOpen(false);
       if (props.mode === "add") {
         setAmount("");
@@ -85,7 +91,7 @@ export function CashDepositDialog(props: Props) {
           ) : (
             <Button type="button">
               <Plus className="mr-2 h-4 w-4" />
-              Record a cash deposit
+              {props.toMain ? "Record cash given to Main store" : "Record a cash deposit"}
             </Button>
           )
         }
@@ -93,11 +99,18 @@ export function CashDepositDialog(props: Props) {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {props.mode === "edit" ? "Edit cash deposit" : "Record a cash deposit"}
+            {props.toMain
+              ? props.mode === "edit"
+                ? "Edit cash given to Main store"
+                : "Record cash given to Main store"
+              : props.mode === "edit"
+                ? "Edit cash deposit"
+                : "Record a cash deposit"}
           </DialogTitle>
           <DialogDescription>
-            Moves this amount out of Cash in hand and into Bank / UPI on the date
-            below — for when you physically deposit cash at the bank.
+            {props.toMain
+              ? "Moves this amount out of New Mahavir's Cash in hand and into the Main store's Cash in hand on the date below."
+              : "Moves this amount out of Cash in hand and into Bank / UPI on the date below — for when you physically deposit cash at the bank."}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
@@ -131,7 +144,7 @@ export function CashDepositDialog(props: Props) {
               rows={2}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="e.g. deposited at SBI branch"
+              placeholder={props.toMain ? "e.g. sent with Naveen" : "e.g. deposited at SBI branch"}
             />
           </div>
           <DialogFooter>
