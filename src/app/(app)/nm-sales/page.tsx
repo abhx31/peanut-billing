@@ -1,0 +1,302 @@
+import Link from "next/link";
+import { and, sql } from "drizzle-orm";
+import { PieChart, TriangleAlert } from "lucide-react";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { requireOwner } from "@/lib/auth-helpers";
+import { db, schema } from "@/db";
+import { getAllBills, getLotCosts, getLotsWithStock } from "@/lib/queries";
+import { atLoc, getCurrentLoc } from "@/lib/loc";
+import { fmtDate, money, r2, today } from "@/lib/format";
+import { SumGrid } from "@/components/sum-grid";
+import { MonthPicker } from "../gstp/month-picker";
+
+export const dynamic = "force-dynamic";
+
+type Props = { searchParams: Promise<{ m?: string }> };
+
+const monthName = (ym: string) =>
+  new Date(`${ym}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+
+/**
+ * For the owner at Main store: how New Mahavir is selling the bags sent to it
+ * — bags sent and sold, sales, profit (sale − kg × cost) and its expenses,
+ * for a month or all time, plus the bags left there now.
+ */
+export default async function NmSalesPage({ searchParams }: Props) {
+  await requireOwner();
+  const loc = await getCurrentLoc();
+  if (loc !== "MS") {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>New Mahavir sales</CardTitle>
+        </CardHeader>
+        <CardContent className="text-sm text-muted-foreground">
+          This report is viewed from the Main store. Switch to Main store at the top.
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const sp = await searchParams;
+  const allTime = sp.m === "all";
+  const month = !allTime && sp.m && /^\d{4}-\d{2}$/.test(sp.m) ? sp.m : today().slice(0, 7);
+  const inPeriod = (date: string) => allTime || date.startsWith(month);
+  const periodSql = (col: typeof schema.transfers.date | typeof schema.expenses.date) =>
+    allTime ? undefined : sql`to_char(${col}, 'YYYY-MM') = ${month}`;
+
+  const [nmBills, costs, lots, sentRows, expRows] = await Promise.all([
+    getAllBills(true, "NM"),
+    getLotCosts(),
+    getLotsWithStock(),
+    // Bags moved in and out of New Mahavir per lot, in the period — kept apart
+    // so a move to Cold storage or back to Main doesn't hide what was received.
+    db
+      .select({
+        lotId: schema.transfers.lotId,
+        received: sql<number>`coalesce(sum(case when ${schema.transfers.toLoc} = 'NM' then ${schema.transfers.bags} else 0 end), 0)::int`,
+        toMain: sql<number>`coalesce(sum(case when ${schema.transfers.fromLoc} = 'NM' and ${schema.transfers.toLoc} = 'MS' then ${schema.transfers.bags} else 0 end), 0)::int`,
+        toCold: sql<number>`coalesce(sum(case when ${schema.transfers.fromLoc} = 'NM' and ${schema.transfers.toLoc} = 'CS' then ${schema.transfers.bags} else 0 end), 0)::int`,
+      })
+      .from(schema.transfers)
+      .where(periodSql(schema.transfers.date))
+      .groupBy(schema.transfers.lotId),
+    db
+      .select({ date: schema.expenses.date, amount: schema.expenses.amount })
+      .from(schema.expenses)
+      .where(and(atLoc(schema.expenses.loc, "NM"), periodSql(schema.expenses.date))),
+  ]);
+
+  const bills = nmBills.filter((b) => inPeriod(b.date));
+  const moves = new Map(sentRows.map((r) => [r.lotId, r]));
+  const moved = (id: string) => moves.get(id) ?? { received: 0, toMain: 0, toCold: 0 };
+  const lotName = new Map(lots.map((l) => [l.id, l.name]));
+  const leftAtNm = new Map(lots.map((l) => [l.id, l.stkN]));
+
+  // Per lot: bags sold, kg, sales and profit at New Mahavir in the period.
+  type LotRow = { lotId: string; name: string; bags: number; kg: number; sales: number; profit: number };
+  const byLot = new Map<string, LotRow>();
+  for (const b of bills) {
+    for (const it of b.items) {
+      const row = byLot.get(it.lotId) ?? { lotId: it.lotId, name: it.lotName, bags: 0, kg: 0, sales: 0, profit: 0 };
+      row.bags += it.bags;
+      row.kg += it.kg;
+      row.sales += it.amount;
+      row.profit += it.profit ?? 0;
+      byLot.set(it.lotId, row);
+    }
+  }
+  // Lots sent over in the period, or still at New Mahavir, appear even with no sales.
+  for (const id of new Set([...moves.keys(), ...leftAtNm.keys()])) {
+    const m = moved(id);
+    if (!byLot.has(id) && (m.received || m.toMain || m.toCold || (leftAtNm.get(id) ?? 0) !== 0)) {
+      byLot.set(id, { lotId: id, name: lotName.get(id) ?? "(deleted lot)", bags: 0, kg: 0, sales: 0, profit: 0 });
+    }
+  }
+  const lotRows = [...byLot.values()].sort((a, b) => b.sales - a.sales || a.name.localeCompare(b.name));
+  const noCost = lotRows.filter((l) => l.kg > 0 && !costs[l.lotId]);
+
+  // Day by day.
+  type DayRow = { date: string; bills: number; bags: number; sales: number; profit: number; exp: number };
+  const byDay = new Map<string, DayRow>();
+  const day = (date: string) => {
+    const r = byDay.get(date) ?? { date, bills: 0, bags: 0, sales: 0, profit: 0, exp: 0 };
+    byDay.set(date, r);
+    return r;
+  };
+  for (const b of bills) {
+    const r = day(b.date);
+    r.bills += 1;
+    r.bags += b.bags;
+    r.sales += b.amount;
+    r.profit += b.profit ?? 0;
+  }
+  for (const e of expRows) day(e.date).exp += Number(e.amount);
+  const dayRows = [...byDay.values()].sort((a, b) => b.date.localeCompare(a.date));
+
+  const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
+  const sales = sum(lotRows, (l) => l.sales);
+  const profit = sum(lotRows, (l) => l.profit);
+  const kg = sum(lotRows, (l) => l.kg);
+  const exp = sum(expRows, (e) => Number(e.amount));
+  const bagsReceived = sum(sentRows, (r) => r.received);
+  const bagsToMain = sum(sentRows, (r) => r.toMain);
+  const bagsToCold = sum(sentRows, (r) => r.toCold);
+  const bagsSold = sum(lotRows, (l) => l.bags);
+  const bagsLeft = sum(lots, (l) => l.stkN);
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <PieChart className="h-4 w-4 text-primary" />
+            New Mahavir sales · {allTime ? "all time" : monthName(month)}
+          </CardTitle>
+          <p className="text-sm text-muted-foreground">
+            How New Mahavir is selling the bags sent from the Main store. Profit is sale − kg ×
+            the lot&apos;s cost per kg; sales are before hamali and GST.
+          </p>
+          <CardAction>
+            <MonthPicker key={month} value={month} />
+            {allTime ? (
+              <Link href="/nm-sales">
+                <Button type="button" variant="outline" size="sm">
+                  By month
+                </Button>
+              </Link>
+            ) : (
+              <Link href="/nm-sales?m=all">
+                <Button type="button" variant="outline" size="sm">
+                  All time
+                </Button>
+              </Link>
+            )}
+          </CardAction>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <SumGrid
+            items={[
+              ["Bags received at New Mahavir", String(bagsReceived)],
+              ["Sent back to Main", String(bagsToMain)],
+              ["Moved to Cold storage", String(bagsToCold)],
+              ["Bags sold there", String(bagsSold)],
+              ["Bags left there now", String(bagsLeft)],
+              ["Sales", money(sales)],
+              ["Profit on sales", money(profit)],
+              ["Expenses at New Mahavir", money(exp)],
+              ["Profit after expenses", money(profit - exp)],
+              ["Profit per kg", money(kg ? profit / kg : 0)],
+            ]}
+          />
+          {noCost.length > 0 && (
+            <p className="flex items-start gap-2 text-sm text-destructive">
+              <TriangleAlert className="h-4 w-4 mt-0.5 shrink-0" />
+              No cost per kg set for {noCost.map((l) => l.name).join(", ")} — their whole sale counts
+              as profit. Set the cost in Add lots.
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>By lot</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {lotRows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nothing sent or sold in this period.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-muted-foreground border-b">
+                    <th className="py-2 pr-4">Lot</th>
+                    <th className="py-2 pr-4 text-right">Received</th>
+                    <th className="py-2 pr-4 text-right">Back to Main</th>
+                    <th className="py-2 pr-4 text-right">To Cold</th>
+                    <th className="py-2 pr-4 text-right">Sold</th>
+                    <th className="py-2 pr-4 text-right">Left now</th>
+                    <th className="py-2 pr-4 text-right">Kg sold</th>
+                    <th className="py-2 pr-4 text-right">Sold at / kg</th>
+                    <th className="py-2 pr-4 text-right">Cost / kg</th>
+                    <th className="py-2 pr-4 text-right">Sales</th>
+                    <th className="py-2 pr-0 text-right">Profit</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lotRows.map((l) => {
+                    const cost = costs[l.lotId];
+                    return (
+                      <tr key={l.lotId} className="border-b last:border-0">
+                        <td className="py-2 pr-4">{l.name}</td>
+                        <td className="py-2 pr-4 text-right tabular-nums">{moved(l.lotId).received}</td>
+                        <td className="py-2 pr-4 text-right tabular-nums">{moved(l.lotId).toMain || ""}</td>
+                        <td className="py-2 pr-4 text-right tabular-nums">{moved(l.lotId).toCold || ""}</td>
+                        <td className="py-2 pr-4 text-right tabular-nums">{l.bags}</td>
+                        <td className="py-2 pr-4 text-right tabular-nums">{leftAtNm.get(l.lotId) ?? 0}</td>
+                        <td className="py-2 pr-4 text-right tabular-nums">{r2(l.kg)}</td>
+                        <td className="py-2 pr-4 text-right tabular-nums">
+                          {l.kg ? money(l.sales / l.kg) : "—"}
+                        </td>
+                        <td className="py-2 pr-4 text-right tabular-nums">
+                          {cost ? money(cost) : <span className="text-destructive">not set</span>}
+                        </td>
+                        <td className="py-2 pr-4 text-right tabular-nums">{money(l.sales)}</td>
+                        <td
+                          className={`py-2 pr-0 text-right tabular-nums font-semibold ${l.profit < 0 ? "text-destructive" : ""}`}
+                        >
+                          {money(l.profit)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="font-semibold border-t">
+                    <td className="py-2 pr-4">Total</td>
+                    <td className="py-2 pr-4 text-right tabular-nums">{bagsReceived}</td>
+                    <td className="py-2 pr-4 text-right tabular-nums">{bagsToMain}</td>
+                    <td className="py-2 pr-4 text-right tabular-nums">{bagsToCold}</td>
+                    <td className="py-2 pr-4 text-right tabular-nums">{bagsSold}</td>
+                    <td className="py-2 pr-4 text-right tabular-nums">{bagsLeft}</td>
+                    <td className="py-2 pr-4 text-right tabular-nums">{r2(kg)}</td>
+                    <td className="py-2 pr-4 text-right tabular-nums">{kg ? money(sales / kg) : "—"}</td>
+                    <td />
+                    <td className="py-2 pr-4 text-right tabular-nums">{money(sales)}</td>
+                    <td className="py-2 pr-0 text-right tabular-nums">{money(profit)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Day by day</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {dayRows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No sales or expenses in this period.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-muted-foreground border-b">
+                    <th className="py-2 pr-4">Date</th>
+                    <th className="py-2 pr-4 text-right">Bills</th>
+                    <th className="py-2 pr-4 text-right">Bags</th>
+                    <th className="py-2 pr-4 text-right">Sales</th>
+                    <th className="py-2 pr-4 text-right">Profit</th>
+                    <th className="py-2 pr-4 text-right">Expenses</th>
+                    <th className="py-2 pr-0 text-right">After expenses</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dayRows.map((d) => (
+                    <tr key={d.date} className="border-b last:border-0">
+                      <td className="py-2 pr-4 whitespace-nowrap">{fmtDate(d.date)}</td>
+                      <td className="py-2 pr-4 text-right tabular-nums">{d.bills}</td>
+                      <td className="py-2 pr-4 text-right tabular-nums">{d.bags}</td>
+                      <td className="py-2 pr-4 text-right tabular-nums">{money(d.sales)}</td>
+                      <td className="py-2 pr-4 text-right tabular-nums">{money(d.profit)}</td>
+                      <td className="py-2 pr-4 text-right tabular-nums">{money(d.exp)}</td>
+                      <td
+                        className={`py-2 pr-0 text-right tabular-nums font-semibold ${d.profit - d.exp < 0 ? "text-destructive" : ""}`}
+                      >
+                        {money(d.profit - d.exp)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
