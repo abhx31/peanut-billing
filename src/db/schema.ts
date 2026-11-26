@@ -292,6 +292,22 @@ export const cjSettlements = pgTable("cj_settlements", {
   createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
 });
 
+// Money borrowed from a party (SRC, CJ, Nasik Mahavir …) and paid back. Moves
+// Cash / Bank in the Daily ledger but is never income or an expense, so it
+// doesn't touch profit. kind: "taken" = money came in, "repaid" = went back.
+export const loans = pgTable("loans", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  party: text("party").notNull(),
+  kind: text("kind").notNull().$type<"taken" | "repaid">(),
+  date: date("date", { mode: "string" }).notNull(),
+  mode: paymentModeEnum("mode").notNull(),
+  amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+  note: text("note"),
+  loc: text("loc"), // null = Main store, "NM" = New Mahavir
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
+});
+
 // Cash deposited into the bank: reduces Cash in hand, increases Bank/UPI, on
 // the given date. Deletable and editable like any other Daily ledger entry.
 export const cashDeposits = pgTable("cash_deposits", {

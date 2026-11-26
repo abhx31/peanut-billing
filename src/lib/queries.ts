@@ -645,13 +645,28 @@ export async function cashBalanceBefore(
     .from(schema.cashDeposits)
     .where(and(inWindow(schema.cashDeposits.date), atLoc(schema.cashDeposits.loc, loc)));
 
-  const [[pr], [ex], [cj], [patti], [op], [dep]] = await Promise.all([
+  // Loans: money taken comes in, money repaid goes out. Not income or expense.
+  const loanQ = exec
+    .select({
+      s: sql<string>`coalesce(sum(case when ${schema.loans.kind} = 'taken' then ${schema.loans.amount} else -${schema.loans.amount} end), 0)`,
+    })
+    .from(schema.loans)
+    .where(
+      and(
+        eq(schema.loans.mode, mode),
+        inWindow(schema.loans.date),
+        atLoc(schema.loans.loc, loc),
+      ),
+    );
+
+  const [[pr], [ex], [cj], [patti], [op], [dep], [loan]] = await Promise.all([
     prQ,
     exQ,
     cjQ,
     pattiQ,
     opQ,
     depQ,
+    loanQ,
   ]);
   const depositAmount = Number(dep?.s ?? 0);
 
@@ -659,7 +674,8 @@ export async function cashBalanceBefore(
     base +
     Number(pr?.s ?? 0) +
     Number(cj?.s ?? 0) +
-    Number(op?.s ?? 0) -
+    Number(op?.s ?? 0) +
+    Number(loan?.s ?? 0) -
     Number(ex?.s ?? 0) -
     Number(patti?.s ?? 0) +
     (mode === "UPI" ? depositAmount : -depositAmount)

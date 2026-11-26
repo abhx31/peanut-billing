@@ -10,6 +10,7 @@ import {
 } from "@/lib/queries";
 import { atLoc, openingsFor, type Loc } from "@/lib/loc";
 import { pad2 } from "@/lib/format";
+import { getLoansOnDate } from "@/lib/queries-loans";
 
 // One store's Daily ledger for one date: the itemised Cash, Bank/UPI and CJ
 // accounts (every receipt and payment on its own line, named by who paid or
@@ -52,6 +53,7 @@ export async function getLedgerDay(date: string, loc: Loc, isOwner: boolean) {
     openingPaymentsToday,
     pattiPaidToday,
     depositsToday,
+    loansToday,
   ] = await Promise.all([
     getBillsByDate(date, isOwner, loc),
     getAllPaymentsOnDate(date, loc),
@@ -129,6 +131,7 @@ export async function getLedgerDay(date: string, loc: Loc, isOwner: boolean) {
       .where(and(eq(schema.pattiPayments.date, date), atLoc(schema.pattiBills.loc, loc)))
       .orderBy(schema.pattiBills.no),
     getCashDepositsOnDate(date, loc),
+    getLoansOnDate(date, loc),
   ]);
 
   const openingPayments = openingPaymentsToday.map((p) => ({
@@ -182,6 +185,20 @@ export async function getLedgerDay(date: string, loc: Loc, isOwner: boolean) {
         amount: Number(x.amount),
       }));
 
+  // Loans: money taken from / paid back to a party. Moves Cash or Bank only.
+  const loanLines = (mode: "Cash" | "UPI", kind: "taken" | "repaid"): LedgerLine[] =>
+    loansToday
+      .filter((l) => l.mode === mode && l.kind === kind)
+      .map((l) => ({
+        label: withNote(
+          kind === "taken"
+            ? `To Loan taken from ${l.party}`
+            : `By Loan paid back to ${l.party}`,
+          l.note,
+        ),
+        amount: Number(l.amount),
+      }));
+
   const sum = (lines: LedgerLine[]) => lines.reduce((s, l) => s + l.amount, 0);
   const account = (opening: number, inLines: LedgerLine[], outLines: LedgerLine[]): LedgerAccount => {
     const closing = opening + sum(inLines) - sum(outLines);
@@ -194,9 +211,14 @@ export async function getLedgerDay(date: string, loc: Loc, isOwner: boolean) {
 
   const cash = account(
     openCash,
-    [...receiptLines("Cash", (c) => `To Cash from ${c}`), ...cjSettledLines("Cash")],
+    [
+      ...receiptLines("Cash", (c) => `To Cash from ${c}`),
+      ...cjSettledLines("Cash"),
+      ...loanLines("Cash", "taken"),
+    ],
     [
       ...expenseLines("Cash"),
+      ...loanLines("Cash", "repaid"),
       ...purchaseLines("Cash", "By Paid to"),
       ...depositsToday.map((d) => ({
         label: withNote("By Deposited to bank", d.note),
@@ -214,8 +236,13 @@ export async function getLedgerDay(date: string, loc: Loc, isOwner: boolean) {
         label: withNote("To Cash deposited", d.note),
         amount: Number(d.amount),
       })),
+      ...loanLines("UPI", "taken"),
     ],
-    [...expenseLines("UPI"), ...purchaseLines("UPI", "By Paid to")],
+    [
+      ...expenseLines("UPI"),
+      ...loanLines("UPI", "repaid"),
+      ...purchaseLines("UPI", "By Paid to"),
+    ],
   );
 
   const cjOpening =
@@ -243,6 +270,7 @@ export async function getLedgerDay(date: string, loc: Loc, isOwner: boolean) {
     openingPayments,
     pattiPaidToday: isOwner ? pattiPaidToday : [],
     depositsToday,
+    loansToday,
     existingClosing,
     cash,
     bank,
