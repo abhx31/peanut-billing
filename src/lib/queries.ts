@@ -639,11 +639,20 @@ export async function cashBalanceBefore(
       ),
     );
 
-  // Cash deposited into the bank: moves money OUT of Cash and INTO Bank/UPI.
+  // Cash deposits. Main store's go from its Cash into its Bank/UPI. New
+  // Mahavir's are handed to the Main store: out of New Mahavir's Cash and into
+  // the Main store's Cash.
   const depQ = exec
     .select({ s: sql<string>`coalesce(sum(${schema.cashDeposits.amount}), 0)` })
     .from(schema.cashDeposits)
     .where(and(inWindow(schema.cashDeposits.date), atLoc(schema.cashDeposits.loc, loc)));
+  const fromNmQ =
+    loc === "MS" && mode === "Cash"
+      ? exec
+          .select({ s: sql<string>`coalesce(sum(${schema.cashDeposits.amount}), 0)` })
+          .from(schema.cashDeposits)
+          .where(and(inWindow(schema.cashDeposits.date), atLoc(schema.cashDeposits.loc, "NM")))
+      : Promise.resolve([{ s: "0" }]);
 
   // Loans: taken / got back come in; repaid / given go out. Not income or expense.
   const loanQ = exec
@@ -659,7 +668,7 @@ export async function cashBalanceBefore(
       ),
     );
 
-  const [[pr], [ex], [cj], [patti], [op], [dep], [loan]] = await Promise.all([
+  const [[pr], [ex], [cj], [patti], [op], [dep], [loan], [fromNm]] = await Promise.all([
     prQ,
     exQ,
     cjQ,
@@ -667,8 +676,17 @@ export async function cashBalanceBefore(
     opQ,
     depQ,
     loanQ,
+    fromNmQ,
   ]);
   const depositAmount = Number(dep?.s ?? 0);
+  // Cash: this store's deposits leave it; Main store also gets New Mahavir's.
+  // Bank: only Main store's own deposits arrive in its bank.
+  const depositEffect =
+    mode === "Cash"
+      ? -depositAmount + Number(fromNm?.s ?? 0)
+      : loc === "MS"
+        ? depositAmount
+        : 0;
 
   return (
     base +
@@ -678,7 +696,7 @@ export async function cashBalanceBefore(
     Number(loan?.s ?? 0) -
     Number(ex?.s ?? 0) -
     Number(patti?.s ?? 0) +
-    (mode === "UPI" ? depositAmount : -depositAmount)
+    depositEffect
   );
 }
 

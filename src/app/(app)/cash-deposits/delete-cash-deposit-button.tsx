@@ -9,14 +9,21 @@ import { deleteCashDeposit } from "./actions";
 export function DeleteCashDepositButton({
   id,
   amount,
+  toMain,
 }: {
   id: string;
   amount: string | number;
+  /** New Mahavir's cash given to the Main store. */
+  toMain?: boolean;
 }) {
   return (
     <ConfirmDestructive
       title="Delete this cash deposit?"
-      description={`${money(amount)} will go back into Cash in hand and back out of Bank / UPI.`}
+      description={
+        toMain
+          ? `${money(amount)} goes back into New Mahavir's Cash in hand and out of the Main store's.`
+          : `${money(amount)} will go back into Cash in hand and back out of Bank / UPI.`
+      }
       confirmLabel="Delete deposit"
       successMessage="Deposit deleted"
       onConfirm={() => deleteCashDeposit({ id })}

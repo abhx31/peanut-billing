@@ -285,16 +285,18 @@ export default async function LedgerPage({ searchParams }: Props) {
 
       <Card>
         <CardHeader>
-          <CardTitle>Cash deposits</CardTitle>
+          <CardTitle>{loc === "NM" ? "Cash given to Main store" : "Cash deposits"}</CardTitle>
           <p className="text-sm text-muted-foreground">
-            Cash physically deposited into the bank on {fmtDate(date)}.
+            {loc === "NM"
+              ? `New Mahavir's cash handed to the Main store on ${fmtDate(date)}.`
+              : `Cash physically deposited into the bank on ${fmtDate(date)}.`}
           </p>
         </CardHeader>
         <CardContent className="space-y-4">
-          <CashDepositDialog mode="add" />
+          <CashDepositDialog mode="add" toMain={loc === "NM"} />
           {depositsToday.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No cash deposits on this date.
+              {loc === "NM" ? "No cash given to Main store on this date." : "No cash deposits on this date."}
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -322,8 +324,13 @@ export default async function LedgerPage({ searchParams }: Props) {
                               initialDate={d.date}
                               initialAmount={Number(d.amount)}
                               initialNote={d.note ?? ""}
+                              toMain={loc === "NM"}
                             />
-                            <DeleteCashDepositButton id={d.id} amount={d.amount} />
+                            <DeleteCashDepositButton
+                              id={d.id}
+                              amount={d.amount}
+                              toMain={loc === "NM"}
+                            />
                           </div>
                         </td>
                       )}

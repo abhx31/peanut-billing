@@ -54,6 +54,7 @@ export async function getLedgerDay(date: string, loc: Loc, isOwner: boolean) {
     pattiPaidToday,
     depositsToday,
     loansToday,
+    nmDepositsToday,
   ] = await Promise.all([
     getBillsByDate(date, isOwner, loc),
     getAllPaymentsOnDate(date, loc),
@@ -132,6 +133,8 @@ export async function getLedgerDay(date: string, loc: Loc, isOwner: boolean) {
       .orderBy(schema.pattiBills.no),
     getCashDepositsOnDate(date, loc),
     getLoansOnDate(date, loc),
+    // New Mahavir's cash deposits are handed to the Main store.
+    loc === "MS" ? getCashDepositsOnDate(date, "NM") : Promise.resolve([]),
   ]);
 
   const openingPayments = openingPaymentsToday.map((p) => ({
@@ -210,13 +213,17 @@ export async function getLedgerDay(date: string, loc: Loc, isOwner: boolean) {
       ...receiptLines("Cash", (c) => `To Cash from ${c}`),
       ...cjSettledLines("Cash"),
       ...loanLines("Cash", "in"),
+      ...nmDepositsToday.map((d) => ({
+        label: withNote("To Cash from New Mahavir", d.note),
+        amount: Number(d.amount),
+      })),
     ],
     [
       ...expenseLines("Cash"),
       ...loanLines("Cash", "out"),
       ...purchaseLines("Cash", "By Paid to"),
       ...depositsToday.map((d) => ({
-        label: withNote("By Deposited to bank", d.note),
+        label: withNote(loc === "NM" ? "By Cash given to Main store" : "By Deposited to bank", d.note),
         amount: Number(d.amount),
       })),
     ],
@@ -227,7 +234,8 @@ export async function getLedgerDay(date: string, loc: Loc, isOwner: boolean) {
     [
       ...receiptLines("UPI", (c) => `To UPI from ${c}`),
       ...cjSettledLines("UPI"),
-      ...depositsToday.map((d) => ({
+      // Only Main store's deposits reach its own bank.
+      ...(loc === "MS" ? depositsToday : []).map((d) => ({
         label: withNote("To Cash deposited", d.note),
         amount: Number(d.amount),
       })),
