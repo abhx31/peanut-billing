@@ -110,9 +110,15 @@ export default async function DashboardPage() {
         ? 100
         : 0;
 
-  const pendingCredit =
-    balances.reduce((s, c) => s + c.balance, 0) + dues.outstanding;
-  const dueCount = balances.filter((c) => c.balance > 0.5).length;
+  // What customers owe: each customer's full balance (bills + old dues), only
+  // where it's above zero. A customer who paid in advance has a negative
+  // balance; that's money we hold for them and must not cut what others owe.
+  const owing = balances.filter((c) => c.totalBalance > 0.5);
+  const pendingCredit = owing.reduce((s, c) => s + c.totalBalance, 0);
+  const dueCount = owing.length;
+  const advanceHeld = balances
+    .filter((c) => c.totalBalance < -0.5)
+    .reduce((s, c) => s - c.totalBalance, 0);
   // This store's stock only. Lots never stocked here aren't "out of stock" here.
   const lotsHere = lots
     .map((l) => ({ id: l.id, name: l.name, ...lotStockAt(l, loc) }))
@@ -186,7 +192,7 @@ export default async function DashboardPage() {
         <KPICard
           title="Owed by customers"
           value={moneyRounded(pendingCredit)}
-          sub={`${dueCount} with pending bills${dues.outstanding > 0.5 ? ` · incl ${money(dues.outstanding)} old` : ""}`}
+          sub={`${dueCount} customer${dueCount === 1 ? "" : "s"} owe${dueCount === 1 ? "s" : ""}${advanceHeld > 0.5 ? ` · ${money(advanceHeld)} paid in advance` : ""}`}
           icon={CreditCard}
           tone={pendingCredit > 0.5 ? "warn" : undefined}
           href="/balances"
@@ -211,10 +217,10 @@ export default async function DashboardPage() {
         />
         <KPICard
           title="Old dues (to collect)"
-          value={moneyRounded(dues.outstanding)}
-          sub={`${dues.customers} customer${dues.customers === 1 ? "" : "s"}`}
+          value={moneyRounded(dues.toCollect)}
+          sub={`${dues.owingCustomers} customer${dues.owingCustomers === 1 ? "" : "s"}`}
           icon={CreditCard}
-          tone={dues.outstanding > 0.5 ? "warn" : undefined}
+          tone={dues.toCollect > 0.5 ? "warn" : undefined}
           href="/recv"
         />
         {isPrivileged && (

@@ -57,6 +57,12 @@ export function BalancesTable({
     }),
     { openingDue: 0, openingPaid: 0, billed: 0, paid: 0, totalBalance: 0 },
   );
+  // Owed (red) and paid-in-advance (green) kept apart, as on the Dashboard.
+  const owed = filtered.reduce((s, r) => s + (r.totalBalance > 0.5 ? r.totalBalance : 0), 0);
+  const advance = filtered.reduce(
+    (s, r) => s + (r.totalBalance < -0.5 ? -r.totalBalance : 0),
+    0,
+  );
 
   return (
     <div className="space-y-4">
@@ -161,7 +167,12 @@ export function BalancesTable({
                   {money(totals.paid + totals.openingPaid)}
                 </td>
                 <td className="py-2 pr-4 text-right">
-                  {money(totals.totalBalance)}
+                  <div className="text-destructive">{money(owed)} owed</div>
+                  {advance > 0.5 && (
+                    <div className="text-xs font-normal text-success">
+                      {money(advance)} paid in advance
+                    </div>
+                  )}
                 </td>
                 <td />
                 <td />

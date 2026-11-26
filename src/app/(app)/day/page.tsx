@@ -53,7 +53,10 @@ export default async function DailySummaryPage({ searchParams }: Props) {
   const cashIn = pays.filter((p) => p.mode === "Cash").reduce((s, p) => s + Number(p.amount), 0);
   const upiIn = pays.filter((p) => p.mode === "UPI").reduce((s, p) => s + Number(p.amount), 0);
   const bagsSold = bills.reduce((s, b) => s + b.bags, 0);
-  const totalPending = balances.reduce((s, c) => s + c.balance, 0);
+  // Same as the Dashboard's "Owed by customers": bills + old dues, owing customers only.
+  const totalPending = balances
+    .filter((c) => c.totalBalance > 0.5)
+    .reduce((s, c) => s + c.totalBalance, 0);
   const profitToday = isOwner ? bills.reduce((s, b) => s + (b.profit ?? 0), 0) : null;
 
   const summary: [string, string][] = [
