@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowDownLeft, ArrowUpRight, Pencil } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Pencil, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -24,15 +24,15 @@ import {
 } from "@/components/ui/select";
 import { Field, FormGrid } from "@/components/form";
 import { money, today } from "@/lib/format";
+import { LOAN_IN, LOAN_KINDS, loanKindHint, loanKindLabel, type LoanKind } from "@/lib/loan-kinds";
 import { addLoan, updateLoan } from "./actions";
 
-type Kind = "taken" | "repaid";
 type Mode = "Cash" | "UPI";
 
 export type LoanEntry = {
   id: string;
   party: string;
-  kind: Kind;
+  kind: LoanKind;
   date: string;
   mode: Mode;
   amount: number;
@@ -40,13 +40,18 @@ export type LoanEntry = {
 };
 
 type Props =
-  | { mode: "add"; kind: Kind; parties: string[]; party?: string; owed?: number }
+  | {
+      mode: "add";
+      parties: string[];
+      /** Preset from a party's row: "Pay back" (repaid) or "Got back" (received). */
+      kind?: LoanKind;
+      party?: string;
+      /** What's outstanding with this party, shown as a reminder. */
+      outstanding?: number;
+    }
   | { mode: "edit"; entry: LoanEntry; parties: string[] };
 
-/**
- * Record money taken from a party, or paid back to it — or correct an entry.
- * From the Loans page, and from a party's row ("Pay back").
- */
+/** Record a loan entry (any of the four kinds), or correct one. */
 export function LoanDialog(props: Props) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -56,14 +61,14 @@ export function LoanDialog(props: Props) {
       ? props.entry
       : {
           party: props.party ?? "",
-          kind: props.kind,
+          kind: props.kind ?? ("given" as LoanKind),
           date: today(),
           mode: "Cash" as Mode,
           amount: 0,
           note: "",
         };
   const [party, setParty] = useState(initial.party);
-  const [kind, setKind] = useState<Kind>(initial.kind);
+  const [kind, setKind] = useState<LoanKind>(initial.kind);
   const [date, setDate] = useState(initial.date);
   const [mode, setMode] = useState<Mode>(initial.mode);
   const [amount, setAmount] = useState(initial.amount ? String(initial.amount) : "");
@@ -86,7 +91,7 @@ export function LoanDialog(props: Props) {
     e.preventDefault();
     const n = Number(amount);
     if (!party.trim()) {
-      toast.error("Enter who the money is from / to.");
+      toast.error("Enter the party's name.");
       return;
     }
     if (!Number.isFinite(n) || n <= 0) {
@@ -110,16 +115,16 @@ export function LoanDialog(props: Props) {
       toast.success(
         props.mode === "edit"
           ? "Entry updated"
-          : kind === "taken"
-            ? `Recorded ${money(n)} taken from ${data.party}`
-            : `Recorded ${money(n)} paid back to ${data.party}`,
+          : `${loanKindLabel(kind)}: ${money(n)} · ${data.party}`,
       );
       setOpen(false);
       router.refresh();
     });
   }
 
-  const listId = props.mode === "edit" ? `loan-parties-${props.entry.id}` : `loan-parties-${props.kind}`;
+  const listId =
+    props.mode === "edit" ? `loan-parties-${props.entry.id}` : `loan-parties-${props.party ?? "new"}`;
+  const moneyIn = LOAN_IN.includes(kind);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -130,45 +135,55 @@ export function LoanDialog(props: Props) {
               <Pencil className="h-3.5 w-3.5" />
               <span className="sr-only">Edit</span>
             </Button>
-          ) : props.party ? (
+          ) : props.party && props.kind === "repaid" ? (
             <Button type="button" size="sm" variant="outline">
               <ArrowUpRight className="h-3.5 w-3.5" />
               Pay back
             </Button>
-          ) : props.kind === "taken" ? (
-            <Button type="button">
-              <ArrowDownLeft className="mr-2 h-4 w-4" />
-              Money taken
+          ) : props.party && props.kind === "received" ? (
+            <Button type="button" size="sm" variant="outline">
+              <ArrowDownLeft className="h-3.5 w-3.5" />
+              Got back
             </Button>
           ) : (
-            <Button type="button" variant="outline">
-              <ArrowUpRight className="mr-2 h-4 w-4" />
-              Money paid back
+            <Button type="button">
+              <Plus className="mr-2 h-4 w-4" />
+              New loan entry
             </Button>
           )
         }
       />
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>
-            {props.mode === "edit"
-              ? "Edit loan entry"
-              : kind === "taken"
-                ? "Money taken (loan)"
-                : "Money paid back"}
-          </DialogTitle>
+          <DialogTitle>{props.mode === "edit" ? "Edit loan entry" : "New loan entry"}</DialogTitle>
           <DialogDescription>
-            {kind === "taken"
-              ? "Comes into Cash or Bank in the Daily ledger. Not income — profit doesn't change."
-              : "Goes out of Cash or Bank in the Daily ledger. Not an expense — profit doesn't change."}
-            {props.mode === "add" && props.owed !== undefined && props.owed > 0.5
-              ? ` Still owed to ${props.party}: ${money(props.owed)}.`
+            {loanKindHint(kind)} Not income or an expense — profit doesn&apos;t change.
+            {props.mode === "add" && props.outstanding !== undefined && props.outstanding > 0.5
+              ? ` Outstanding with ${props.party}: ${money(props.outstanding)}.`
               : ""}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
           <FormGrid cols={2}>
-            <Field label={kind === "taken" ? "Taken from" : "Paid back to"} htmlFor="ln-party" required>
+            <Field label="Type" required span={2}>
+              <Select value={kind} onValueChange={(v) => v && setKind(v as LoanKind)}>
+                <SelectTrigger className="w-full">
+                  <SelectValue>
+                    {(v) =>
+                      `${loanKindLabel(v as LoanKind)} (money ${LOAN_IN.includes(v as LoanKind) ? "in" : "out"})`
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {LOAN_KINDS.map((k) => (
+                    <SelectItem key={k} value={k} label={loanKindLabel(k)}>
+                      {loanKindLabel(k)} (money {LOAN_IN.includes(k) ? "in" : "out"})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label="Party" htmlFor="ln-party" required>
               <Input
                 id="ln-party"
                 list={listId}
@@ -183,23 +198,6 @@ export function LoanDialog(props: Props) {
                 ))}
               </datalist>
             </Field>
-            {props.mode === "edit" && (
-              <Field label="Type" required>
-                <Select value={kind} onValueChange={(v) => v && setKind(v as Kind)}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue>{(v) => (v === "repaid" ? "Paid back" : "Taken")}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="taken" label="Taken">
-                      Taken
-                    </SelectItem>
-                    <SelectItem value="repaid" label="Paid back">
-                      Paid back
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-            )}
             <Field label="Amount (₹)" htmlFor="ln-amount" required>
               <Input
                 id="ln-amount"
@@ -213,16 +211,16 @@ export function LoanDialog(props: Props) {
             <Field label="Date" htmlFor="ln-date" required>
               <Input id="ln-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
             </Field>
-            <Field label={kind === "taken" ? "Received in" : "Paid by"} required>
+            <Field label={moneyIn ? "Received in" : "Paid by"} required>
               <Select value={mode} onValueChange={(v) => v && setMode(v as Mode)}>
                 <SelectTrigger className="w-full">
-                  <SelectValue>{(v) => (v as string) ?? "Cash"}</SelectValue>
+                  <SelectValue>{(v) => (v === "UPI" ? "UPI / Bank" : "Cash")}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="Cash" label="Cash">
                     Cash
                   </SelectItem>
-                  <SelectItem value="UPI" label="UPI">
+                  <SelectItem value="UPI" label="UPI / Bank">
                     UPI / Bank
                   </SelectItem>
                 </SelectContent>

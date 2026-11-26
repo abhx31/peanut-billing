@@ -645,10 +645,10 @@ export async function cashBalanceBefore(
     .from(schema.cashDeposits)
     .where(and(inWindow(schema.cashDeposits.date), atLoc(schema.cashDeposits.loc, loc)));
 
-  // Loans: money taken comes in, money repaid goes out. Not income or expense.
+  // Loans: taken / got back come in; repaid / given go out. Not income or expense.
   const loanQ = exec
     .select({
-      s: sql<string>`coalesce(sum(case when ${schema.loans.kind} = 'taken' then ${schema.loans.amount} else -${schema.loans.amount} end), 0)`,
+      s: sql<string>`coalesce(sum(case when ${schema.loans.kind} in ('taken', 'received') then ${schema.loans.amount} else -${schema.loans.amount} end), 0)`,
     })
     .from(schema.loans)
     .where(

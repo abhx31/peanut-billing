@@ -7,6 +7,7 @@ import { db, schema } from "@/db";
 import { requireSession } from "@/lib/auth-helpers";
 import { closedDateError } from "@/lib/year-close";
 import { getCurrentLoc } from "@/lib/loc";
+import { LOAN_KINDS } from "@/lib/loan-kinds";
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -18,7 +19,7 @@ function revalidateAll() {
 
 const saveSchema = z.object({
   party: z.string().trim().min(1).max(80),
-  kind: z.enum(["taken", "repaid"]),
+  kind: z.enum(LOAN_KINDS),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   mode: z.enum(["Cash", "UPI"]),
   amount: z.number().positive(),
@@ -30,7 +31,7 @@ const saveSchema = z.object({
 export async function addLoan(input: z.input<typeof saveSchema>): Promise<Result> {
   const session = await requireSession();
   const parsed = saveSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, error: "Enter who, the amount and the date." };
+  if (!parsed.success) return { ok: false, error: "Enter the party, the amount and the date." };
   const closed = await closedDateError(parsed.data.date);
   if (closed) return { ok: false, error: closed };
   const loc = await getCurrentLoc();

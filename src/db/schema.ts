@@ -292,13 +292,14 @@ export const cjSettlements = pgTable("cj_settlements", {
   createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
 });
 
-// Money borrowed from a party (SRC, CJ, Nasik Mahavir …) and paid back. Moves
-// Cash / Bank in the Daily ledger but is never income or an expense, so it
-// doesn't touch profit. kind: "taken" = money came in, "repaid" = went back.
+// Loans with a party (SRC, CJ, Nasik Mahavir …), both ways: money we borrowed
+// ("taken", then "repaid") and money we lent ("given", then "received" back).
+// Moves Cash / Bank in the Daily ledger but is never income or an expense, so
+// it doesn't touch profit.
 export const loans = pgTable("loans", {
   id: uuid("id").defaultRandom().primaryKey(),
   party: text("party").notNull(),
-  kind: text("kind").notNull().$type<"taken" | "repaid">(),
+  kind: text("kind").notNull().$type<"taken" | "repaid" | "given" | "received">(),
   date: date("date", { mode: "string" }).notNull(),
   mode: paymentModeEnum("mode").notNull(),
   amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),

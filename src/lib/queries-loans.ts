@@ -1,9 +1,12 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { atLoc, type Loc } from "@/lib/loc";
+import { LOAN_IN, type LoanKind } from "@/lib/loan-kinds";
 
-// Loans: money taken from a party (SRC, CJ, Nasik Mahavir …) and paid back.
-// Each store keeps its own. They move Cash / Bank but never profit.
+// Loans with a party (SRC, CJ, Nasik Mahavir …), both ways. Each store keeps
+// its own. They move Cash / Bank but never profit.
+
+export { LOAN_IN, loanLedgerLabel, type LoanKind } from "@/lib/loan-kinds";
 
 /** One store's loan entries on one date (Daily ledger). */
 export async function getLoansOnDate(date: string, loc: Loc) {
@@ -14,39 +17,43 @@ export async function getLoansOnDate(date: string, loc: Loc) {
     .orderBy(asc(schema.loans.createdAt));
 }
 
-/** One store's loan entries in a "YYYY-MM" month, newest first. */
-export async function getLoansForMonth(ym: string, loc: Loc) {
+/** Every loan entry of one store, newest first. */
+export async function getAllLoans(loc: Loc) {
   return db
     .select()
     .from(schema.loans)
-    .where(and(sql`to_char(${schema.loans.date}, 'YYYY-MM') = ${ym}`, atLoc(schema.loans.loc, loc)))
+    .where(atLoc(schema.loans.loc, loc))
     .orderBy(desc(schema.loans.date), desc(schema.loans.createdAt));
 }
 
-/** Per party: total taken, total paid back, and what's still owed to them. */
-export async function getLoanBalances(loc: Loc) {
-  const rows = await db
-    .select({
-      party: schema.loans.party,
-      taken: sql<string>`coalesce(sum(case when ${schema.loans.kind} = 'taken' then ${schema.loans.amount} else 0 end), 0)`,
-      repaid: sql<string>`coalesce(sum(case when ${schema.loans.kind} = 'repaid' then ${schema.loans.amount} else 0 end), 0)`,
-      last: sql<string>`max(${schema.loans.date})::text`,
-    })
-    .from(schema.loans)
-    .where(atLoc(schema.loans.loc, loc))
-    .groupBy(schema.loans.party);
+export type PartyLoanBalance = {
+  party: string;
+  /** Borrowed and not yet repaid — what we owe them. */
+  weOwe: number;
+  /** Lent and not yet got back — what they owe us. */
+  theyOwe: number;
+};
 
-  // Merge spellings that differ only in case / spaces ("SRC", "src ").
-  const map = new Map<string, { party: string; taken: number; repaid: number; last: string }>();
+/**
+ * Per party: what we owe them and what they owe us. Spellings that differ only
+ * in case / spaces ("SRC", "src ") count as one party.
+ */
+export function loanBalances(
+  rows: { party: string; kind: LoanKind; amount: string | number }[],
+): PartyLoanBalance[] {
+  const map = new Map<string, PartyLoanBalance>();
   for (const r of rows) {
     const k = r.party.trim().toLowerCase();
-    const cur = map.get(k) ?? { party: r.party.trim(), taken: 0, repaid: 0, last: "" };
-    cur.taken += Number(r.taken);
-    cur.repaid += Number(r.repaid);
-    if (r.last > cur.last) cur.last = r.last;
+    const cur = map.get(k) ?? { party: r.party.trim(), weOwe: 0, theyOwe: 0 };
+    const n = Number(r.amount);
+    if (r.kind === "taken") cur.weOwe += n;
+    else if (r.kind === "repaid") cur.weOwe -= n;
+    else if (r.kind === "given") cur.theyOwe += n;
+    else cur.theyOwe -= n;
     map.set(k, cur);
   }
-  return [...map.values()]
-    .map((p) => ({ ...p, owed: p.taken - p.repaid }))
-    .sort((a, b) => b.owed - a.owed || a.party.localeCompare(b.party));
+  return [...map.values()].sort((a, b) => a.party.localeCompare(b.party));
 }
+
+/** Whether a kind brings money in (vs. sends it out). */
+export const isLoanIn = (kind: LoanKind) => LOAN_IN.includes(kind);

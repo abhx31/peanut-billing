@@ -4,6 +4,7 @@ import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDestructive } from "@/components/confirm-destructive";
 import { money } from "@/lib/format";
+import { LOAN_IN, loanKindLabel, type LoanKind } from "@/lib/loan-kinds";
 import { deleteLoan } from "./actions";
 
 export function DeleteLoanButton({
@@ -15,16 +16,16 @@ export function DeleteLoanButton({
   id: string;
   party: string;
   amount: number;
-  kind: "taken" | "repaid";
+  kind: LoanKind;
 }) {
   return (
     <ConfirmDestructive
       title="Delete this entry?"
-      description={
-        kind === "taken"
-          ? `${money(amount)} taken from ${party} comes off Cash / Bank in the Daily ledger.`
-          : `${money(amount)} paid back to ${party} goes back into Cash / Bank in the Daily ledger.`
-      }
+      description={`${loanKindLabel(kind)} · ${party} · ${money(amount)}. ${
+        LOAN_IN.includes(kind)
+          ? "It comes off Cash / Bank in the Daily ledger."
+          : "It goes back into Cash / Bank in the Daily ledger."
+      }`}
       confirmLabel="Delete entry"
       successMessage="Entry deleted"
       onConfirm={() => deleteLoan({ id })}
