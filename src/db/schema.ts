@@ -99,15 +99,18 @@ export const stockIn = pgTable("stock_in", {
   date: date("date", { mode: "string" }).notNull(),
   loc: text("loc"), // null = Main store, "NM" = New Mahavir
   // Where the stock came from. null = opening/manual add, "patti" = purchase
-  // patti with Add-to-stock, "gstp" = GST purchase. `ref` points at that
-  // source doc (patti_bills.id) so deleting the source removes these rows.
+  // patti with Add-to-stock, "gstp" = GST purchase, "deduct" = bags taken
+  // out without a sale (negative bags). `ref` points at the source doc
+  // (patti_bills.id) so deleting the source removes these rows.
   src: text("src"),
   ref: uuid("ref"),
   createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
 });
 
-// Stock transfers between Main store and New Mahavir branch.
+// Bag transfers between Main store (MS), New Mahavir (NM) and Cold storage (CS).
+// `dir` is the old two-way direction (out = MS → NM, back = NM → MS), kept for
+// rows written before Cold storage; from_loc / to_loc say where bags moved.
 export const transfers = pgTable("transfers", {
   id: uuid("id").defaultRandom().primaryKey(),
   lotId: uuid("lot_id")
@@ -115,7 +118,9 @@ export const transfers = pgTable("transfers", {
     .references(() => lots.id, { onDelete: "restrict" }),
   lotNameSnapshot: text("lot_name_snapshot").notNull(),
   bags: integer("bags").notNull(),
-  dir: xferDirEnum("dir").notNull(),
+  dir: xferDirEnum("dir"),
+  fromLoc: text("from_loc").notNull().$type<"MS" | "NM" | "CS">(),
+  toLoc: text("to_loc").notNull().$type<"MS" | "NM" | "CS">(),
   date: date("date", { mode: "string" }).notNull(),
   note: text("note"),
   createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
@@ -281,6 +286,23 @@ export const cjSettlements = pgTable("cj_settlements", {
   date: date("date", { mode: "string" }).notNull(),
   amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
   mode: paymentModeEnum("mode").notNull(), // Cash or UPI only in practice
+  note: text("note"),
+  loc: text("loc"), // null = Main store, "NM" = New Mahavir
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
+});
+
+// Loans with a party (SRC, CJ, Nasik Mahavir …), both ways: money we borrowed
+// ("taken", then "repaid") and money we lent ("given", then "received" back).
+// Moves Cash / Bank in the Daily ledger but is never income or an expense, so
+// it doesn't touch profit.
+export const loans = pgTable("loans", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  party: text("party").notNull(),
+  kind: text("kind").notNull().$type<"taken" | "repaid" | "given" | "received">(),
+  date: date("date", { mode: "string" }).notNull(),
+  mode: paymentModeEnum("mode").notNull(),
+  amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
   note: text("note"),
   loc: text("loc"), // null = Main store, "NM" = New Mahavir
   createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),

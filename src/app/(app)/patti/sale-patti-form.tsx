@@ -16,7 +16,8 @@ import {
 } from "@/components/ui/select";
 import { FormSection, FormGrid, Field, FormActions } from "@/components/form";
 import { HamaliOnUsField } from "@/components/hamali-on-us-field";
-import { money, num, pad2, parseBagWeights, r2, today } from "@/lib/format";
+import { money, num, pad2, parseBagWeights, r2, today, roundRupee } from "@/lib/format";
+import { useFormDraft } from "@/lib/use-form-draft";
 import { saveSalePatti } from "./sale-actions";
 
 type Lot = { id: string; name: string; left: number };
@@ -24,6 +25,8 @@ type Lot = { id: string; name: string; left: number };
 type Props = {
   lots: Lot[];
   customers: string[];
+  /** Store the draft is kept for ("MS" / "NM"). */
+  loc: "MS" | "NM";
 };
 
 type CartItem = {
@@ -37,7 +40,7 @@ type CartItem = {
   amount: number;
 };
 
-export function SalePattiForm({ lots, customers }: Props) {
+export function SalePattiForm({ lots, customers, loc }: Props) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
 
@@ -104,17 +107,21 @@ export function SalePattiForm({ lots, customers }: Props) {
   const calc = useMemo(() => {
     const bagsTotal = items.reduce((s, i) => s + i.bags, 0);
     const kgTotal = r2(items.reduce((s, i) => s + i.kg, 0));
-    const amount = r2(items.reduce((s, i) => s + i.amount, 0));
+    // Same sum and rounding as saving the sale patti: net to the nearest
+    // rupee, the paise difference shown as Round off.
+    const amount = r2(items.reduce((s, i) => s + i.kg * i.rate, 0));
     const cd = cdOn ? r2((amount * num(cdPct)) / 100) : 0;
     const labor = labOn ? r2(bagsTotal * num(labRate)) : 0;
     const broker = brOn ? r2(bagsTotal * num(brRate)) : 0;
     const trans = transportOn ? num(transport) : 0;
-    const net = r2(amount - cd - labor + brSign * broker - trans);
+    const preRound = r2(amount - cd - labor + brSign * broker - trans);
+    const net = roundRupee(preRound);
+    const roundOff = r2(net - preRound);
     // On us — tracked for the Hamali tab only, never part of net/balance.
     const hamali = hamaliOn ? r2(bagsTotal * num(hamaliRate)) : 0;
     const paid = credit ? 0 : num(cash) + num(upi) + num(cj);
     const balance = r2(net - paid);
-    return { bagsTotal, kgTotal, amount, cd, labor, broker, trans, hamali, net, paid, balance };
+    return { bagsTotal, kgTotal, amount, cd, labor, broker, trans, hamali, roundOff, net, paid, balance };
   }, [
     items,
     cdOn,
@@ -142,6 +149,91 @@ export function SalePattiForm({ lots, customers }: Props) {
     // Keep the lotId so the common "same lot twice" case is slightly faster;
     // user can still switch it on the next line.
   }
+
+  function resetForm() {
+    setBuyer("");
+    setCart([]);
+    clearCurrentLine();
+    setCdOn(false);
+    setLabOn(false);
+    setBrOn(false);
+    setBrSign(1);
+    setTransportOn(false);
+    setTransport("");
+    setHamaliOn(true);
+    setHamaliRate("10");
+    setCash("");
+    setUpi("");
+    setCj("");
+    setCredit(false);
+  }
+
+  // An unsaved sale patti survives the tab being dropped (phone call, app
+  // switch, reload) — kept on this device until it's saved.
+  const draft = useFormDraft({
+    key: `sale-patti:${loc}`,
+    value: {
+      date,
+      buyer,
+      cart,
+      lotId,
+      bags,
+      weights,
+      kg,
+      rate,
+      cdOn,
+      cdPct,
+      labOn,
+      labRate,
+      brOn,
+      brRate,
+      brSign,
+      transportOn,
+      transport,
+      hamaliOn,
+      hamaliRate,
+      credit,
+      cash,
+      upi,
+      cj,
+    },
+    isEmpty: (v) =>
+      !v.buyer.trim() &&
+      v.cart.length === 0 &&
+      !v.bags &&
+      !v.weights.trim() &&
+      !v.kg &&
+      !v.rate &&
+      !v.cash &&
+      !v.upi &&
+      !v.cj,
+    restore: (v) => {
+      setDate(v.date);
+      setBuyer(v.buyer);
+      setCart(v.cart);
+      if (lots.some((l) => l.id === v.lotId)) setLotId(v.lotId);
+      setBags(v.bags);
+      setWeights(v.weights);
+      setKg(v.kg);
+      setRate(v.rate);
+      setCdOn(v.cdOn);
+      setCdPct(v.cdPct);
+      setLabOn(v.labOn);
+      setLabRate(v.labRate);
+      setBrOn(v.brOn);
+      setBrRate(v.brRate);
+      setBrSign(v.brSign);
+      setTransportOn(v.transportOn);
+      setTransport(v.transport);
+      setHamaliOn(v.hamaliOn);
+      setHamaliRate(v.hamaliRate);
+      setCredit(v.credit);
+      setCash(v.cash);
+      setUpi(v.upi);
+      setCj(v.cj);
+    },
+    discard: resetForm,
+  });
 
   function addToCart() {
     if (!currentLine) {
@@ -212,25 +304,12 @@ export function SalePattiForm({ lots, customers }: Props) {
         toast.error(res.error);
         return;
       }
+      draft.clear();
       toast.success(`Saved sale patti P ${pad2(res.no)} · net ${money(calc.net)}`);
       if (mode === "save-print") {
         window.open(`/bills/${res.billId}/print`, "_blank");
       }
-      setBuyer("");
-      setCart([]);
-      clearCurrentLine();
-      setCdOn(false);
-      setLabOn(false);
-      setBrOn(false);
-      setBrSign(1);
-      setTransportOn(false);
-      setTransport("");
-      setHamaliOn(true);
-      setHamaliRate("10");
-      setCash("");
-      setUpi("");
-      setCj("");
-      setCredit(false);
+      resetForm();
       router.refresh();
     });
   }
@@ -443,6 +522,12 @@ export function SalePattiForm({ lots, customers }: Props) {
           {transportOn && <SumCell label="Transport (−)" value={money(calc.trans)} />}
           {hamaliOn && (
             <SumCell label="Hamali (on us, not billed)" value={money(calc.hamali)} />
+          )}
+          {Math.abs(calc.roundOff) >= 0.005 && (
+            <SumCell
+              label="Round off"
+              value={`${calc.roundOff < 0 ? "−" : "+"}${money(Math.abs(calc.roundOff))}`}
+            />
           )}
           <SumCell label="Net receivable" value={money(calc.net)} strong />
           <SumCell label="Balance" value={money(calc.balance)} danger={calc.balance > 0.5} />

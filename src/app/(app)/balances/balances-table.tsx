@@ -3,20 +3,13 @@
 import { useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { money, pad2 } from "@/lib/format";
+import { money } from "@/lib/format";
 import { ReceiveFromCustomerButton } from "./receive-from-customer-button";
 import { StatementDialog } from "./statement-dialog";
 import { CustomerNoteDialog } from "./customer-note-dialog";
+import { PendingBillsDialog, type PendingBill } from "./pending-bills-dialog";
 
-type Pending = {
-  id: string;
-  no: number;
-  kind: "normal" | "gst" | "psale";
-  loc: "MS" | "NM";
-  date: string;
-  total: number;
-  balance: number;
-};
+type Pending = PendingBill;
 
 type Row = {
   name: string;
@@ -28,12 +21,6 @@ type Row = {
   pending: Pending[];
   note: string;
 };
-
-function billLabel(p: Pending) {
-  const prefix =
-    p.kind === "gst" ? "GST " : p.kind === "psale" ? "P " : "";
-  return `${prefix}${pad2(p.no)}${p.loc === "NM" ? " (NM)" : ""}`;
-}
 
 export function BalancesTable({
   rows,
@@ -69,6 +56,12 @@ export function BalancesTable({
       totalBalance: acc.totalBalance + r.totalBalance,
     }),
     { openingDue: 0, openingPaid: 0, billed: 0, paid: 0, totalBalance: 0 },
+  );
+  // Owed (red) and paid-in-advance (green) kept apart, as on the Dashboard.
+  const owed = filtered.reduce((s, r) => s + (r.totalBalance > 0.5 ? r.totalBalance : 0), 0);
+  const advance = filtered.reduce(
+    (s, r) => s + (r.totalBalance < -0.5 ? -r.totalBalance : 0),
+    0,
   );
 
   return (
@@ -144,11 +137,7 @@ export function BalancesTable({
                       {c.pending.length === 0 ? (
                         <span className="text-muted-foreground">—</span>
                       ) : (
-                        <span className="whitespace-pre-wrap">
-                          {c.pending
-                            .map((p) => `${billLabel(p)} · ${money(p.balance)}`)
-                            .join(", ")}
-                        </span>
+                        <PendingBillsDialog customer={c.name} pending={c.pending} />
                       )}
                     </td>
                     <td className="py-2 pr-0 text-right">
@@ -178,7 +167,12 @@ export function BalancesTable({
                   {money(totals.paid + totals.openingPaid)}
                 </td>
                 <td className="py-2 pr-4 text-right">
-                  {money(totals.totalBalance)}
+                  <div className="text-destructive">{money(owed)} owed</div>
+                  {advance > 0.5 && (
+                    <div className="text-xs font-normal text-success">
+                      {money(advance)} paid in advance
+                    </div>
+                  )}
                 </td>
                 <td />
                 <td />

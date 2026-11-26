@@ -13,8 +13,13 @@ export type LotWithStock = {
   /** Bags added straight into Main store / New Mahavir stock (not via transfer). */
   addedM: number;
   addedN: number;
-  /** Bags transferred to New Mahavir and still there (xfer out − xfer back). */
-  recvN: number;
+  /** Bags deducted without a sale (damaged, shortage …) — total, Main store, New Mahavir. */
+  deducted: number;
+  dedM: number;
+  dedN: number;
+  /** Net bags moved in by transfer (in − out) at Main store / New Mahavir. */
+  movedM: number;
+  movedN: number;
   /** Bags sold at Main store / New Mahavir. */
   soldM: number;
   soldN: number;
@@ -25,6 +30,8 @@ export type LotWithStock = {
   stkM: number;
   /** Bags left at New Mahavir. */
   stkN: number;
+  /** Bags in Cold storage (only ever moved there and back by transfer). */
+  stkC: number;
   deletedAt: Date | null;
 };
 
@@ -39,21 +46,23 @@ export async function getLotsWithStock(
   exec: DbExecutor = db,
 ): Promise<LotWithStock[]> {
   const { asOf } = opts;
-  const addedRows = await exec
+  // Independent queries — run together (each is a network round trip).
+  // Deductions are stock_in rows too (negative bags), kept apart from "added".
+  const notDeduct = sql`${schema.stockIn.src} is distinct from 'deduct'`;
+  const addedQ = exec
     .select({
       lotId: schema.stockIn.lotId,
-      bagsAdded: sql<number>`coalesce(sum(${schema.stockIn.bags}), 0)::int`,
-      bagsAddedNM: sql<number>`coalesce(sum(case when ${schema.stockIn.loc} = 'NM' then ${schema.stockIn.bags} else 0 end), 0)::int`,
+      bagsAdded: sql<number>`coalesce(sum(case when ${notDeduct} then ${schema.stockIn.bags} else 0 end), 0)::int`,
+      bagsAddedNM: sql<number>`coalesce(sum(case when ${notDeduct} and ${schema.stockIn.loc} = 'NM' then ${schema.stockIn.bags} else 0 end), 0)::int`,
+      bagsDed: sql<number>`coalesce(sum(case when ${notDeduct} then 0 else -${schema.stockIn.bags} end), 0)::int`,
+      bagsDedNM: sql<number>`coalesce(sum(case when ${notDeduct} or ${schema.stockIn.loc} is distinct from 'NM' then 0 else -${schema.stockIn.bags} end), 0)::int`,
     })
     .from(schema.stockIn)
     .where(asOf ? lte(schema.stockIn.date, asOf) : undefined)
     .groupBy(schema.stockIn.lotId);
-  const addedMap = new Map(
-    addedRows.map((r) => [r.lotId, { total: r.bagsAdded, nm: r.bagsAddedNM }]),
-  );
 
   // Total sold across the item + split by store (NM vs Main).
-  const soldRows = await exec
+  const soldQ = exec
     .select({
       lotId: schema.billItems.lotId,
       bagsSold: sql<number>`coalesce(sum(${schema.billItems.bags}), 0)::int`,
@@ -65,57 +74,76 @@ export async function getLotsWithStock(
     .innerJoin(schema.bills, eq(schema.billItems.billId, schema.bills.id))
     .where(asOf ? lte(schema.bills.date, asOf) : undefined)
     .groupBy(schema.billItems.lotId);
-  const soldMap = new Map(soldRows.map((r) => [r.lotId, r]));
 
-  // Transfers out of Main / back from NM.
-  const xferRows = await exec
+  // Net bags moved in by transfer at each place (in − out).
+  const netAt = (loc: "MS" | "NM" | "CS") =>
+    sql<number>`coalesce(sum(case when ${schema.transfers.toLoc} = ${loc} then ${schema.transfers.bags} when ${schema.transfers.fromLoc} = ${loc} then -${schema.transfers.bags} else 0 end), 0)::int`;
+  const xferQ = exec
     .select({
       lotId: schema.transfers.lotId,
-      out: sql<number>`coalesce(sum(case when ${schema.transfers.dir} = 'out' then ${schema.transfers.bags} else 0 end), 0)::int`,
-      back: sql<number>`coalesce(sum(case when ${schema.transfers.dir} = 'back' then ${schema.transfers.bags} else 0 end), 0)::int`,
+      ms: netAt("MS"),
+      nm: netAt("NM"),
+      cs: netAt("CS"),
     })
     .from(schema.transfers)
     .where(asOf ? lte(schema.transfers.date, asOf) : undefined)
     .groupBy(schema.transfers.lotId);
-  const xferMap = new Map(xferRows.map((r) => [r.lotId, r]));
 
-  const lots = await exec
+  const lotsQ = exec
     .select()
     .from(schema.lots)
     .where(opts.includeDeleted ? undefined : isNull(schema.lots.deletedAt))
     .orderBy(desc(schema.lots.createdAt));
+
+  const [addedRows, soldRows, xferRows, lots] = await Promise.all([addedQ, soldQ, xferQ, lotsQ]);
+  const addedMap = new Map(
+    addedRows.map((r) => [
+      r.lotId,
+      { total: r.bagsAdded, nm: r.bagsAddedNM, ded: r.bagsDed, dedNM: r.bagsDedNM },
+    ]),
+  );
+  const soldMap = new Map(soldRows.map((r) => [r.lotId, r]));
+  const xferMap = new Map(xferRows.map((r) => [r.lotId, r]));
 
   return lots.map((l) => {
     const addedEntry = addedMap.get(l.id);
     const added = addedEntry?.total ?? 0;
     const addedNM = addedEntry?.nm ?? 0;
     const addedMain = added - addedNM;
+    const deducted = addedEntry?.ded ?? 0;
+    const dedNM = addedEntry?.dedNM ?? 0;
+    const dedMain = deducted - dedNM;
     const sold = soldMap.get(l.id)?.bagsSold ?? 0;
     const soldNM = soldMap.get(l.id)?.bagsSoldNM ?? 0;
     const soldMain = sold - soldNM;
     const kg = soldMap.get(l.id)?.kgSold ?? "0";
     const kgNM = Number(soldMap.get(l.id)?.kgSoldNM ?? 0);
-    const xferOut = xferMap.get(l.id)?.out ?? 0;
-    const xferBack = xferMap.get(l.id)?.back ?? 0;
-    const recvN = xferOut - xferBack;
-    const stkM = addedMain - xferOut + xferBack - soldMain;
-    const stkN = addedNM + xferOut - xferBack - soldNM;
+    const movedM = xferMap.get(l.id)?.ms ?? 0;
+    const movedN = xferMap.get(l.id)?.nm ?? 0;
+    const stkC = xferMap.get(l.id)?.cs ?? 0;
+    const stkM = addedMain - dedMain + movedM - soldMain;
+    const stkN = addedNM - dedNM + movedN - soldNM;
     return {
       id: l.id,
       name: l.name,
       added,
       sold,
-      left: added - sold,
+      left: added - deducted - sold,
       kgSold: Number(kg),
       addedM: addedMain,
       addedN: addedNM,
-      recvN,
+      deducted,
+      dedM: dedMain,
+      dedN: dedNM,
+      movedM,
+      movedN,
       soldM: soldMain,
       soldN: soldNM,
       kgSoldM: Number(kg) - kgNM,
       kgSoldN: kgNM,
       stkM,
       stkN,
+      stkC,
       deletedAt: l.deletedAt,
     };
   });
@@ -125,8 +153,10 @@ export async function getLotsWithStock(
 export type LotStockAt = {
   /** Bags added straight into this store's stock. */
   added: number;
-  /** Net bags moved in by transfer (negative = more sent to the other store than received). */
+  /** Net bags moved in by transfer (negative = more sent away than received). */
   moved: number;
+  /** Bags taken out without a sale (damaged, shortage …). */
+  deducted: number;
   sold: number;
   left: number;
   kgSold: number;
@@ -137,10 +167,40 @@ export type LotStockAt = {
 export function lotStockAt(l: LotWithStock, loc: Loc): LotStockAt {
   const v =
     loc === "NM"
-      ? { added: l.addedN, moved: l.recvN, sold: l.soldN, left: l.stkN, kgSold: l.kgSoldN }
-      : { added: l.addedM, moved: -l.recvN, sold: l.soldM, left: l.stkM, kgSold: l.kgSoldM };
-  return { ...v, known: v.added !== 0 || v.moved !== 0 || v.sold !== 0 || v.left !== 0 };
+      ? {
+          added: l.addedN,
+          moved: l.movedN,
+          deducted: l.dedN,
+          sold: l.soldN,
+          left: l.stkN,
+          kgSold: l.kgSoldN,
+        }
+      : {
+          added: l.addedM,
+          moved: l.movedM,
+          deducted: l.dedM,
+          sold: l.soldM,
+          left: l.stkM,
+          kgSold: l.kgSoldM,
+        };
+  return {
+    ...v,
+    known: v.added !== 0 || v.moved !== 0 || v.deducted !== 0 || v.sold !== 0 || v.left !== 0,
+  };
 }
+
+/**
+ * Amount already paid on the bill of each row in a `.from(schema.bills)` query.
+ * The outer bill is written out as "bills"."id" on purpose: in a single-table
+ * query Drizzle prints the table's own columns unqualified, so
+ * `${schema.bills.id}` inside this sub-select would read as payments.id and
+ * every bill would look unpaid — receipts were then applied to bills that
+ * were already paid.
+ */
+export const billPaidSql = sql<string>`coalesce((select sum(p.amount) from payments p where p.bill_id = "bills"."id"), 0)`;
+
+/** Amount already received on each old due of a `.from(schema.openingDues)` query (see billPaidSql). */
+export const duePaidSql = sql<string>`coalesce((select sum(op.amount) from opening_payments op where op.opening_due_id = "opening_dues"."id"), 0)`;
 
 export async function getLotCosts(): Promise<Record<string, string>> {
   const rows = await db.select().from(schema.lotCosts);
@@ -242,27 +302,27 @@ async function enrichBills(
   if (rows.length === 0) return [];
   const billIds = rows.map((b) => b.id);
 
-  const payRows = await db
-    .select({
-      billId: schema.payments.billId,
-      paid: sql<string>`coalesce(sum(${schema.payments.amount}), 0)`,
-    })
-    .from(schema.payments)
-    .where(inArray(schema.payments.billId, billIds))
-    .groupBy(schema.payments.billId);
+  // Independent queries — run together.
+  const [payRows, itemRows, costRows] = await Promise.all([
+    db
+      .select({
+        billId: schema.payments.billId,
+        paid: sql<string>`coalesce(sum(${schema.payments.amount}), 0)`,
+      })
+      .from(schema.payments)
+      .where(inArray(schema.payments.billId, billIds))
+      .groupBy(schema.payments.billId),
+    db
+      .select()
+      .from(schema.billItems)
+      .where(inArray(schema.billItems.billId, billIds))
+      .orderBy(asc(schema.billItems.billId), asc(schema.billItems.position)),
+    isOwner ? db.select().from(schema.lotCosts) : Promise.resolve([]),
+  ]);
   const paidMap = new Map(payRows.map((r) => [r.billId, Number(r.paid)]));
-
-  const itemRows = await db
-    .select()
-    .from(schema.billItems)
-    .where(inArray(schema.billItems.billId, billIds))
-    .orderBy(asc(schema.billItems.billId), asc(schema.billItems.position));
-
-  let costs: Record<string, number> = {};
-  if (isOwner) {
-    const costRows = await db.select().from(schema.lotCosts);
-    costs = Object.fromEntries(costRows.map((c) => [c.lotId, Number(c.costPerKg)]));
-  }
+  const costs: Record<string, number> = Object.fromEntries(
+    costRows.map((c) => [c.lotId, Number(c.costPerKg)]),
+  );
 
   const itemsByBill = new Map<string, BillLineRow[]>();
   for (const it of itemRows) {
@@ -437,6 +497,7 @@ export async function getStockHistory(loc: Loc, limit = 30) {
       bags: schema.stockIn.bags,
       date: schema.stockIn.date,
       loc: schema.stockIn.loc,
+      src: schema.stockIn.src,
       createdAt: schema.stockIn.createdAt,
     })
     .from(schema.stockIn)
@@ -492,21 +553,26 @@ export async function cashBalanceBefore(
   exec: DbExecutor = db,
 ) {
   const col = mode === "Cash" ? schema.closings.cash : schema.closings.bank;
-  const [latestClose] = await exec
-    .select({ date: schema.closings.date, value: col })
-    .from(schema.closings)
-    .where(
-      sql`${schema.closings.date} < ${before} AND ${col} IS NOT NULL AND ${schema.closings.loc} = ${loc}`,
-    )
-    .orderBy(desc(schema.closings.date))
-    .limit(1);
+  // The anchor (latest closing, else the opening balance) first, then every
+  // flow since it in one go.
+  const [[latestClose], settings] = await Promise.all([
+    exec
+      .select({ date: schema.closings.date, value: col })
+      .from(schema.closings)
+      .where(
+        sql`${schema.closings.date} < ${before} AND ${col} IS NOT NULL AND ${schema.closings.loc} = ${loc}`,
+      )
+      .orderBy(desc(schema.closings.date))
+      .limit(1),
+    getSettings(exec),
+  ]);
 
   let base: number;
   const after = latestClose?.date ?? null;
   if (latestClose && latestClose.value != null) {
     base = Number(latestClose.value);
   } else {
-    const opening = openingsFor(await getSettings(exec), loc);
+    const opening = openingsFor(settings, loc);
     base = mode === "Cash" ? opening.cash : opening.bank;
   }
 
@@ -515,7 +581,7 @@ export async function cashBalanceBefore(
       ? sql`${dateCol} > ${after} AND ${dateCol} < ${before}`
       : sql`${dateCol} < ${before}`;
 
-  const [pr] = await exec
+  const prQ = exec
     .select({ s: sql<string>`coalesce(sum(${schema.payments.amount}), 0)` })
     .from(schema.payments)
     .innerJoin(schema.bills, eq(schema.bills.id, schema.payments.billId))
@@ -526,7 +592,7 @@ export async function cashBalanceBefore(
         atLoc(schema.bills.loc, loc),
       ),
     );
-  const [ex] = await exec
+  const exQ = exec
     .select({ s: sql<string>`coalesce(sum(${schema.expenses.amount}), 0)` })
     .from(schema.expenses)
     .where(
@@ -536,7 +602,7 @@ export async function cashBalanceBefore(
         atLoc(schema.expenses.loc, loc),
       ),
     );
-  const [cj] = await exec
+  const cjQ = exec
     .select({ s: sql<string>`coalesce(sum(${schema.cjSettlements.amount}), 0)` })
     .from(schema.cjSettlements)
     .where(
@@ -549,7 +615,7 @@ export async function cashBalanceBefore(
   // Purchase payments made in this mode (Cash/UPI only here — CJ-mode
   // payments never touch our own cash/bank, see cjBalanceBefore-equivalent
   // handling in the Daily ledger page).
-  const [patti] = await exec
+  const pattiQ = exec
     .select({ s: sql<string>`coalesce(sum(${schema.pattiPayments.amount}), 0)` })
     .from(schema.pattiPayments)
     .innerJoin(schema.pattiBills, eq(schema.pattiBills.id, schema.pattiPayments.pattiId))
@@ -562,7 +628,7 @@ export async function cashBalanceBefore(
     );
 
   // Also credit opening-due payments received in this mode.
-  const [op] = await exec
+  const opQ = exec
     .select({ s: sql<string>`coalesce(sum(${schema.openingPayments.amount}), 0)` })
     .from(schema.openingPayments)
     .where(
@@ -574,17 +640,42 @@ export async function cashBalanceBefore(
     );
 
   // Cash deposited into the bank: moves money OUT of Cash and INTO Bank/UPI.
-  const [dep] = await exec
+  const depQ = exec
     .select({ s: sql<string>`coalesce(sum(${schema.cashDeposits.amount}), 0)` })
     .from(schema.cashDeposits)
     .where(and(inWindow(schema.cashDeposits.date), atLoc(schema.cashDeposits.loc, loc)));
+
+  // Loans: taken / got back come in; repaid / given go out. Not income or expense.
+  const loanQ = exec
+    .select({
+      s: sql<string>`coalesce(sum(case when ${schema.loans.kind} in ('taken', 'received') then ${schema.loans.amount} else -${schema.loans.amount} end), 0)`,
+    })
+    .from(schema.loans)
+    .where(
+      and(
+        eq(schema.loans.mode, mode),
+        inWindow(schema.loans.date),
+        atLoc(schema.loans.loc, loc),
+      ),
+    );
+
+  const [[pr], [ex], [cj], [patti], [op], [dep], [loan]] = await Promise.all([
+    prQ,
+    exQ,
+    cjQ,
+    pattiQ,
+    opQ,
+    depQ,
+    loanQ,
+  ]);
   const depositAmount = Number(dep?.s ?? 0);
 
   return (
     base +
     Number(pr?.s ?? 0) +
     Number(cj?.s ?? 0) +
-    Number(op?.s ?? 0) -
+    Number(op?.s ?? 0) +
+    Number(loan?.s ?? 0) -
     Number(ex?.s ?? 0) -
     Number(patti?.s ?? 0) +
     (mode === "UPI" ? depositAmount : -depositAmount)
@@ -636,7 +727,7 @@ export async function getCustomerBalances(
   loc: Loc,
   exec: DbExecutor = db,
 ): Promise<CustomerBalance[]> {
-  const bills = await exec
+  const billsQ = exec
     .select({
       customer: schema.bills.customer,
       billed: sql<string>`coalesce(sum(${schema.bills.total}), 0)`,
@@ -645,7 +736,7 @@ export async function getCustomerBalances(
     .where(atLoc(schema.bills.loc, loc))
     .groupBy(schema.bills.customer);
 
-  const pays = await exec
+  const paysQ = exec
     .select({
       customer: schema.bills.customer,
       paid: sql<string>`coalesce(sum(${schema.payments.amount}), 0)`,
@@ -655,7 +746,7 @@ export async function getCustomerBalances(
     .where(atLoc(schema.bills.loc, loc))
     .groupBy(schema.bills.customer);
 
-  const dues = await exec
+  const duesQ = exec
     .select({
       customer: schema.openingDues.customer,
       openingDue: sql<string>`coalesce(sum(${schema.openingDues.amount}), 0)`,
@@ -664,7 +755,7 @@ export async function getCustomerBalances(
     .where(atLoc(schema.openingDues.loc, loc))
     .groupBy(schema.openingDues.customer);
 
-  const duePays = await exec
+  const duePaysQ = exec
     .select({
       customer: schema.openingPayments.customer,
       openingPaid: sql<string>`coalesce(sum(${schema.openingPayments.amount}), 0)`,
@@ -673,6 +764,8 @@ export async function getCustomerBalances(
     .innerJoin(schema.openingDues, eq(schema.openingDues.id, schema.openingPayments.openingDueId))
     .where(atLoc(schema.openingDues.loc, loc))
     .groupBy(schema.openingPayments.customer);
+
+  const [bills, pays, dues, duePays] = await Promise.all([billsQ, paysQ, duesQ, duePaysQ]);
 
   // Merge by name-key so case / whitespace differences collapse into one row.
   type Row = {
@@ -740,7 +833,7 @@ export async function getPendingBillsByCustomer(loc: Loc): Promise<
       date: schema.bills.date,
       customer: schema.bills.customer,
       total: schema.bills.total,
-      paid: sql<string>`coalesce((select sum(amount) from payments where bill_id = ${schema.bills.id}), 0)`,
+      paid: billPaidSql,
     })
     .from(schema.bills)
     .where(atLoc(schema.bills.loc, loc))
