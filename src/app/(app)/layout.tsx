@@ -17,6 +17,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     { href: "/day", label: "Daily summary", icon: "day" },
     { href: "/stock", label: "Stock", icon: "stock" },
     { href: "/nm", label: "Bag transfers", icon: "nm" },
+    // How New Mahavir sells the bags sent to it — owner, from Main store only.
+    ...(isOwner && loc === "MS"
+      ? ([{ href: "/nm-sales", label: "New Mahavir sales", icon: "nmSales" }] as NavItem[])
+      : []),
     { href: "/ledger", label: "Daily ledger", icon: "ledger" },
     { href: "/expenses", label: "Expenses", icon: "expenses" },
     { href: "/loans", label: "Loans", icon: "loans" },
