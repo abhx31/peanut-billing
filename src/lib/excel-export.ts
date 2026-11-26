@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { getCustomerBalances, getExpensesByDate } from "@/lib/queries";
 import { getLedgerDay, type LedgerAccount } from "@/lib/ledger-day";
-import { getOldDues } from "@/lib/queries-recv";
+import { getOldDues, isAdvanceRow } from "@/lib/queries-recv";
 import { getPattiBillsByDate, getPattiBillsForMonth } from "@/lib/queries-patti";
 import { pad2 } from "@/lib/format";
 import { atLoc, locLabel, type Loc } from "@/lib/loc";
@@ -259,7 +259,8 @@ async function expensesSheet(wb: ExcelJS.Workbook, date: string, loc: Loc) {
 }
 
 async function receivablesSheet(wb: ExcelJS.Workbook, date: string, loc: Loc) {
-  const dues = await getOldDues(loc);
+  // Real old dues only — "Advance received" rows are customer advances.
+  const dues = (await getOldDues(loc)).filter((d) => !isAdvanceRow(d));
   const w = sheet(wb, "Receivables");
   w.title(`Receivables · ${locLabel(loc)} — old dues`, `As on ${dmy(date)}`);
   w.table(

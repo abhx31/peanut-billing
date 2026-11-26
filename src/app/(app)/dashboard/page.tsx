@@ -217,10 +217,10 @@ export default async function DashboardPage() {
         />
         <KPICard
           title="Old dues (to collect)"
-          value={moneyRounded(dues.toCollect)}
+          value={moneyRounded(dues.stillDue)}
           sub={`${dues.owingCustomers} customer${dues.owingCustomers === 1 ? "" : "s"}`}
           icon={CreditCard}
-          tone={dues.toCollect > 0.5 ? "warn" : undefined}
+          tone={dues.stillDue > 0.5 ? "warn" : undefined}
           href="/recv"
         />
         {isPrivileged && (

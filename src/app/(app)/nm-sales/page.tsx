@@ -15,6 +15,9 @@ export const dynamic = "force-dynamic";
 
 type Props = { searchParams: Promise<{ m?: string }> };
 
+// Bags carry no weight of their own, so stock worth uses an average bag.
+const AVG_BAG_KG = 48;
+
 const monthName = (ym: string) =>
   new Date(`${ym}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 
@@ -95,7 +98,12 @@ export default async function NmSalesPage({ searchParams }: Props) {
     }
   }
   const lotRows = [...byLot.values()].sort((a, b) => b.sales - a.sales || a.name.localeCompare(b.name));
-  const noCost = lotRows.filter((l) => l.kg > 0 && !costs[l.lotId]);
+  // Worth of the bags received: bags × average bag weight × the lot's cost per kg.
+  const worth = (id: string) => {
+    const cost = Number(costs[id] ?? 0);
+    return cost ? moved(id).received * AVG_BAG_KG * cost : null;
+  };
+  const noCost = lotRows.filter((l) => (l.kg > 0 || moved(l.lotId).received > 0) && !costs[l.lotId]);
 
   // Day by day.
   type DayRow = { date: string; bills: number; bags: number; sales: number; profit: number; exp: number };
@@ -125,6 +133,7 @@ export default async function NmSalesPage({ searchParams }: Props) {
   const bagsToCold = sum(sentRows, (r) => r.toCold);
   const bagsSold = sum(lotRows, (l) => l.bags);
   const bagsLeft = sum(lots, (l) => l.stkN);
+  const worthReceived = sum(lotRows, (l) => worth(l.lotId) ?? 0);
 
   return (
     <div className="space-y-6">
@@ -159,6 +168,7 @@ export default async function NmSalesPage({ searchParams }: Props) {
           <SumGrid
             items={[
               ["Bags received at New Mahavir", String(bagsReceived)],
+              [`Worth of bags received (${AVG_BAG_KG} kg × cost)`, money(worthReceived)],
               ["Sent back to Main", String(bagsToMain)],
               ["Moved to Cold storage", String(bagsToCold)],
               ["Bags sold there", String(bagsSold)],
@@ -174,7 +184,7 @@ export default async function NmSalesPage({ searchParams }: Props) {
             <p className="flex items-start gap-2 text-sm text-destructive">
               <TriangleAlert className="h-4 w-4 mt-0.5 shrink-0" />
               No cost per kg set for {noCost.map((l) => l.name).join(", ")} — their whole sale counts
-              as profit. Set the cost in Add lots.
+              as profit and they&apos;re left out of the worth. Set the cost in Add lots.
             </p>
           )}
         </CardContent>
@@ -201,6 +211,9 @@ export default async function NmSalesPage({ searchParams }: Props) {
                     <th className="py-2 pr-4 text-right">Kg sold</th>
                     <th className="py-2 pr-4 text-right">Sold at / kg</th>
                     <th className="py-2 pr-4 text-right">Cost / kg</th>
+                    <th className="py-2 pr-4 text-right" title={`Received × ${AVG_BAG_KG} kg × cost / kg`}>
+                      Worth received
+                    </th>
                     <th className="py-2 pr-4 text-right">Sales</th>
                     <th className="py-2 pr-0 text-right">Profit</th>
                   </tr>
@@ -223,6 +236,9 @@ export default async function NmSalesPage({ searchParams }: Props) {
                         <td className="py-2 pr-4 text-right tabular-nums">
                           {cost ? money(cost) : <span className="text-destructive">not set</span>}
                         </td>
+                        <td className="py-2 pr-4 text-right tabular-nums">
+                          {moved(l.lotId).received ? (worth(l.lotId) === null ? "—" : money(worth(l.lotId)!)) : ""}
+                        </td>
                         <td className="py-2 pr-4 text-right tabular-nums">{money(l.sales)}</td>
                         <td
                           className={`py-2 pr-0 text-right tabular-nums font-semibold ${l.profit < 0 ? "text-destructive" : ""}`}
@@ -244,6 +260,7 @@ export default async function NmSalesPage({ searchParams }: Props) {
                     <td className="py-2 pr-4 text-right tabular-nums">{r2(kg)}</td>
                     <td className="py-2 pr-4 text-right tabular-nums">{kg ? money(sales / kg) : "—"}</td>
                     <td />
+                    <td className="py-2 pr-4 text-right tabular-nums">{money(worthReceived)}</td>
                     <td className="py-2 pr-4 text-right tabular-nums">{money(sales)}</td>
                     <td className="py-2 pr-0 text-right tabular-nums">{money(profit)}</td>
                   </tr>
