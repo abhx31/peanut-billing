@@ -808,6 +808,10 @@ export async function getCustomerBalances(
   for (const d of dues) get(d.customer).openingDue += Number(d.openingDue);
   for (const p of duePays) get(p.customer).openingPaid += Number(p.openingPaid);
 
+  // A rupee either way is rounding (a bill of 13,579.40 paid as 13,580), not
+  // money owed or held — count it as settled so it doesn't show as a balance.
+  const settle = (n: number) => (Math.abs(n) <= 1 ? 0 : n);
+
   return Array.from(map.values())
     .map((r) => {
       const totalBilled = r.billed + r.openingDue;
@@ -816,12 +820,12 @@ export async function getCustomerBalances(
         name: r.display,
         billed: r.billed,
         paid: r.paid,
-        balance: r.billed - r.paid,
+        balance: settle(r.billed - r.paid),
         openingDue: r.openingDue,
         openingPaid: r.openingPaid,
         totalBilled,
         totalPaid,
-        totalBalance: totalBilled - totalPaid,
+        totalBalance: settle(totalBilled - totalPaid),
       };
     })
     .sort((a, b) => b.totalBalance - a.totalBalance);
