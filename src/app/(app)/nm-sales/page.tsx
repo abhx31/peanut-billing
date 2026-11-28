@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
 type Props = { searchParams: Promise<{ m?: string }> };
 
 // Bags carry no weight of their own, so stock worth uses an average bag.
-const AVG_BAG_KG = 48;
+const AVG_BAG_KG = 49;
 
 const monthName = (ym: string) =>
   new Date(`${ym}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
