@@ -48,6 +48,10 @@ type Props =
       party?: string;
       /** What's outstanding with this party, shown as a reminder. */
       outstanding?: number;
+      /** Date to start from (e.g. the Daily ledger's day); today by default. */
+      defaultDate?: string;
+      /** Small outline "Loan" button, for a toolbar like the Daily ledger's. */
+      compact?: boolean;
     }
   | { mode: "edit"; entry: LoanEntry; parties: string[] };
 
@@ -62,7 +66,7 @@ export function LoanDialog(props: Props) {
       : {
           party: props.party ?? "",
           kind: props.kind ?? ("given" as LoanKind),
-          date: today(),
+          date: props.defaultDate ?? today(),
           mode: "Cash" as Mode,
           amount: 0,
           note: "",
@@ -144,6 +148,11 @@ export function LoanDialog(props: Props) {
             <Button type="button" size="sm" variant="outline">
               <ArrowDownLeft className="h-3.5 w-3.5" />
               Got back
+            </Button>
+          ) : props.compact ? (
+            <Button type="button" variant="outline" size="sm">
+              <Plus className="h-4 w-4 mr-1" />
+              Loan
             </Button>
           ) : (
             <Button type="button">

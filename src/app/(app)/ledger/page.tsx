@@ -1,6 +1,8 @@
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getCustomerBalances } from "@/lib/queries";
 import { getLedgerDay } from "@/lib/ledger-day";
+import { getLoanParties } from "@/lib/queries-loans";
+import { LOAN_IN, loanKindLabel } from "@/lib/loan-kinds";
 import { requireSession } from "@/lib/auth-helpers";
 import { getCurrentLoc, locLabel, openingsFor } from "@/lib/loc";
 import { fmtDate, money, pad2, r2, today } from "@/lib/format";
@@ -20,6 +22,8 @@ import { ExcelButton } from "@/components/excel-button";
 import { LedgerTAccount } from "@/components/ledger-t-account";
 import { CashDepositDialog } from "../cash-deposits/cash-deposit-dialog";
 import { DeleteCashDepositButton } from "../cash-deposits/delete-cash-deposit-button";
+import { LoanDialog } from "../loans/loan-dialog";
+import { DeleteLoanButton } from "../loans/delete-loan-button";
 
 export const dynamic = "force-dynamic";
 
@@ -35,9 +39,10 @@ export default async function LedgerPage({ searchParams }: Props) {
   // Everything below is the current store's own book only.
   const loc = await getCurrentLoc();
 
-  const [day, customerBalances] = await Promise.all([
+  const [day, customerBalances, loanParties] = await Promise.all([
     getLedgerDay(date, loc, isOwner),
     getCustomerBalances(loc),
+    getLoanParties(loc),
   ]);
   const {
     settings,
@@ -47,6 +52,7 @@ export default async function LedgerPage({ searchParams }: Props) {
     openingPayments: openingPaymentsToday,
     pattiPaidToday,
     depositsToday,
+    loansToday,
     existingClosing,
   } = day;
 
@@ -89,6 +95,7 @@ export default async function LedgerPage({ searchParams }: Props) {
             customerNames={customerBalances.map((c) => c.name)}
           />
           <ExpenseQuickButton defaultDate={date} />
+          <LoanDialog mode="add" compact defaultDate={date} parties={loanParties} />
           {isOwner && (
             <OpeningBalanceButton
               storeName={locLabel(loc)}
@@ -274,6 +281,74 @@ export default async function LedgerPage({ searchParams }: Props) {
                       <td className="py-2 pr-4">{e.note ?? ""}</td>
                       <td className="py-2 pr-4">{e.mode}</td>
                       <td className="py-2 pr-4 text-right">{money(e.amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Loans</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Money lent or borrowed on {fmtDate(date)}. It moves Cash / Bank above but isn&apos;t
+            income or an expense.
+          </p>
+        </CardHeader>
+        <CardContent>
+          {loansToday.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No loan entries on this date. Use the Loan button at the top.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-muted-foreground border-b">
+                    <th className="py-2 pr-4">Party</th>
+                    <th className="py-2 pr-4">Type</th>
+                    <th className="py-2 pr-4">Mode</th>
+                    <th className="py-2 pr-4">Note</th>
+                    <th className="py-2 pr-4 text-right">Amount</th>
+                    <th className="py-2 pr-0" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {loansToday.map((l) => (
+                    <tr key={l.id} className="border-b last:border-0">
+                      <td className="py-2 pr-4">{l.party}</td>
+                      <td className="py-2 pr-4 whitespace-nowrap">
+                        {loanKindLabel(l.kind)} · {LOAN_IN.includes(l.kind) ? "in" : "out"}
+                      </td>
+                      <td className="py-2 pr-4">{l.mode}</td>
+                      <td className="py-2 pr-4 text-xs text-muted-foreground">{l.note || "—"}</td>
+                      <td className="py-2 pr-4 text-right">{money(l.amount)}</td>
+                      <td className="py-2 pr-0 text-right">
+                        <div className="flex gap-1 justify-end items-center">
+                          <LoanDialog
+                            mode="edit"
+                            parties={loanParties}
+                            entry={{
+                              id: l.id,
+                              party: l.party,
+                              kind: l.kind,
+                              date: l.date,
+                              mode: l.mode === "UPI" ? "UPI" : "Cash",
+                              amount: Number(l.amount),
+                              note: l.note,
+                            }}
+                          />
+                          <DeleteLoanButton
+                            id={l.id}
+                            party={l.party}
+                            amount={Number(l.amount)}
+                            kind={l.kind}
+                          />
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
