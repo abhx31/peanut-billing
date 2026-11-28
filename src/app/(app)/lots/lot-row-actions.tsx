@@ -13,8 +13,8 @@ type Props = {
   lotName: string;
   currentCost: string;
   isOwner: boolean;
-  /** Owner / editor: may deduct bags. */
-  canDeduct: boolean;
+  /** Owner / editor: may deduct bags and delete the lot. */
+  canManage: boolean;
   left: number;
   storeName: string;
 };
@@ -24,7 +24,7 @@ export function LotRowActions({
   lotName,
   currentCost,
   isOwner,
-  canDeduct,
+  canManage,
   left,
   storeName,
 }: Props) {
@@ -60,7 +60,7 @@ export function LotRowActions({
           </Button>
         }
       />
-      {canDeduct && (
+      {canManage && (
         <DeductBagsDialog lotId={lotId} lotName={lotName} left={left} storeName={storeName} />
       )}
       {isOwner && (
@@ -79,19 +79,21 @@ export function LotRowActions({
           }
         />
       )}
-      <ConfirmDestructive
-        title={`Delete lot "${lotName}"?`}
-        description="Old bills referencing this lot keep its name. The lot will stop appearing in dropdowns and stock listings."
-        confirmLabel="Delete lot"
-        successMessage="Lot deleted"
-        onConfirm={() => deleteLot({ lotId })}
-        trigger={
-          <Button type="button" size="icon-sm" variant="outline" className="text-destructive" title="Delete">
-            <Trash2 className="h-3.5 w-3.5" />
-            <span className="sr-only">Delete</span>
-          </Button>
-        }
-      />
+      {canManage && (
+        <ConfirmDestructive
+          title={`Delete lot "${lotName}"?`}
+          description="Only a lot with no bags left anywhere can be deleted. Old bills keep its name; the lot stops appearing in lists."
+          confirmLabel="Delete lot"
+          successMessage="Lot deleted"
+          onConfirm={() => deleteLot({ lotId })}
+          trigger={
+            <Button type="button" size="icon-sm" variant="outline" className="text-destructive" title="Delete">
+              <Trash2 className="h-3.5 w-3.5" />
+              <span className="sr-only">Delete</span>
+            </Button>
+          }
+        />
+      )}
     </div>
   );
 }

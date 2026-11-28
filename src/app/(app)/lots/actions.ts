@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db, schema } from "@/db";
@@ -8,6 +8,7 @@ import { requireOwner, requireOwnerOrEditor, requireSession } from "@/lib/auth-h
 import { closedDateError } from "@/lib/year-close";
 import { getCurrentLoc } from "@/lib/loc";
 import { today } from "@/lib/format";
+import { getLotsWithStock } from "@/lib/queries";
 
 const addLotSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -42,6 +43,27 @@ const renameLotSchema = z.object({
 
 type Result = { ok: true } | { ok: false; error: string };
 
+/**
+ * The active lot already called `name` (ignoring case and extra spaces), if
+ * any. Two live lots with one name split the bags between them — a sale or
+ * transfer picks one and the other's bags look missing — so names are unique.
+ */
+async function activeLotNamed(name: string, exceptId?: string) {
+  const key = name.trim().replace(/\s+/g, " ").toLowerCase();
+  const [lot] = await db
+    .select({ id: schema.lots.id, name: schema.lots.name })
+    .from(schema.lots)
+    .where(
+      and(
+        isNull(schema.lots.deletedAt),
+        sql`lower(regexp_replace(trim(${schema.lots.name}), '\s+', ' ', 'g')) = ${key}`,
+        exceptId ? ne(schema.lots.id, exceptId) : undefined,
+      ),
+    )
+    .limit(1);
+  return lot ?? null;
+}
+
 export async function addLot(input: z.input<typeof addLotSchema>): Promise<
   Result & { lotId?: string }
 > {
@@ -52,6 +74,13 @@ export async function addLot(input: z.input<typeof addLotSchema>): Promise<
   const { name, bags, costPerKg } = parsed.data;
   const isOwner = session.user.role === "owner";
   const loc = await getCurrentLoc();
+  const same = await activeLotNamed(name);
+  if (same) {
+    return {
+      ok: false,
+      error: `A lot called "${same.name}" already exists. Use + Bags on it instead of adding a new lot.`,
+    };
+  }
 
   const lotId = await db.transaction(async (tx) => {
     const [lot] = await tx
@@ -182,6 +211,8 @@ export async function renameLot(input: z.input<typeof renameLotSchema>): Promise
   await requireSession();
   const parsed = renameLotSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Enter a valid lot name." };
+  const same = await activeLotNamed(parsed.data.name, parsed.data.lotId);
+  if (same) return { ok: false, error: `Another lot is already called "${same.name}".` };
 
   // Only the live lot name changes. Past bills keep their own lotNameSnapshot,
   // so old prints and records are unaffected — this is purely a go-forward label.
@@ -196,10 +227,30 @@ export async function renameLot(input: z.input<typeof renameLotSchema>): Promise
   return { ok: true };
 }
 
+/**
+ * Delete (hide) a lot. Only once it holds no bags anywhere: a deleted lot
+ * disappears from Stock, bills and transfers, so any bags still in it would
+ * look lost. Owner / editor only.
+ */
 export async function deleteLot(input: z.input<typeof deleteLotSchema>): Promise<Result> {
-  await requireSession();
+  await requireOwnerOrEditor();
   const parsed = deleteLotSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid lot." };
+
+  const lot = (await getLotsWithStock()).find((l) => l.id === parsed.data.lotId);
+  if (!lot) return { ok: false, error: "Lot not found." };
+  const where = [
+    [lot.stkM, "Main store"],
+    [lot.stkN, "New Mahavir"],
+    [lot.stkC, "Cold storage"],
+  ] as const;
+  const held = where.filter(([n]) => n !== 0).map(([n, place]) => `${n} at ${place}`);
+  if (held.length) {
+    return {
+      ok: false,
+      error: `${lot.name} still shows ${held.join(", ")}. Sell, deduct or transfer them to 0 before deleting.`,
+    };
+  }
 
   await db
     .update(schema.lots)
