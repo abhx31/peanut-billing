@@ -3,7 +3,7 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/componen
 import { Badge } from "@/components/ui/badge";
 import { requireSession } from "@/lib/auth-helpers";
 import { getAllLoans, loanBalances } from "@/lib/queries-loans";
-import { LOAN_IN, loanKindLabel } from "@/lib/loan-kinds";
+import { KNOWN_PARTIES, LOAN_IN, loanKindLabel } from "@/lib/loan-kinds";
 import { getCurrentLoc, locLabel } from "@/lib/loc";
 import { fmtDate, money, today } from "@/lib/format";
 import { MonthPicker } from "../gstp/month-picker";
@@ -14,9 +14,6 @@ import { PartyLedgerDialog } from "./party-ledger-dialog";
 export const dynamic = "force-dynamic";
 
 type Props = { searchParams: Promise<{ m?: string }> };
-
-// Names offered in the party box before any entry exists for them.
-const KNOWN_PARTIES = ["SRC", "CJ", "Nasik Mahavir", "Mahendar"];
 
 export default async function LoansPage({ searchParams }: Props) {
   await requireSession();

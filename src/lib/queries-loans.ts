@@ -1,4 +1,5 @@
 import { and, asc, desc, eq } from "drizzle-orm";
+import { KNOWN_PARTIES } from "@/lib/loan-kinds";
 import { db, schema } from "@/db";
 import { atLoc, type Loc } from "@/lib/loc";
 import { LOAN_IN, type LoanKind } from "@/lib/loan-kinds";
@@ -53,6 +54,21 @@ export function loanBalances(
     map.set(k, cur);
   }
   return [...map.values()].sort((a, b) => a.party.localeCompare(b.party));
+}
+
+/** Party names for the "from / to" box: the usual ones plus every one used. */
+export async function getLoanParties(loc: Loc) {
+  const rows = await db
+    .selectDistinct({ party: schema.loans.party })
+    .from(schema.loans)
+    .where(atLoc(schema.loans.loc, loc));
+  const seen = new Set<string>();
+  return [...KNOWN_PARTIES, ...rows.map((r) => r.party.trim())].filter((p) => {
+    const k = p.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
 /** Whether a kind brings money in (vs. sends it out). */

@@ -9,6 +9,9 @@ export type LoanKind = (typeof LOAN_KINDS)[number];
 
 export const LOAN_IN: readonly LoanKind[] = ["taken", "received"];
 
+/** Names offered in the party box before any entry exists for them. */
+export const KNOWN_PARTIES = ["SRC", "CJ", "Nasik Mahavir", "Mahendar"];
+
 /** Short name, e.g. for a badge or a dropdown. */
 export function loanKindLabel(kind: LoanKind): string {
   return {
