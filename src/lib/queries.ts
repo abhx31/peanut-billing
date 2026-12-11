@@ -265,6 +265,16 @@ export type BillLineRow = {
   profit: number | null;
 };
 
+/**
+ * Hamali the customer pays on a bill. On a regular bill it is added to the
+ * bill total, so it is money in — it offsets the hamali the shop pays out
+ * (an expense). On GST invoices and sale pattis (brokers) the firm absorbs
+ * it, so nothing is charged.
+ */
+export function hamaliCharged(b: { kind: string; hamali: number }): number {
+  return b.kind === "normal" ? b.hamali : 0;
+}
+
 export type BillRow = {
   id: string;
   no: number;

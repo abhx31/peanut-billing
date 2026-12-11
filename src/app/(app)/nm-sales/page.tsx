@@ -5,7 +5,7 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/componen
 import { Button } from "@/components/ui/button";
 import { requireOwner } from "@/lib/auth-helpers";
 import { db, schema } from "@/db";
-import { getAllBills, getLotCosts, getLotsWithStock } from "@/lib/queries";
+import { getAllBills, getLotCosts, getLotsWithStock, hamaliCharged } from "@/lib/queries";
 import { atLoc, getCurrentLoc } from "@/lib/loc";
 import { fmtDate, money, r2, today } from "@/lib/format";
 import { SumGrid } from "@/components/sum-grid";
@@ -155,10 +155,10 @@ export default async function NmSalesPage({ searchParams }: Props) {
   };
 
   // Day by day.
-  type DayRow = { date: string; bills: number; bags: number; sales: number; profit: number; exp: number };
+  type DayRow = { date: string; bills: number; bags: number; sales: number; profit: number; ham: number; exp: number };
   const byDay = new Map<string, DayRow>();
   const day = (date: string) => {
-    const r = byDay.get(date) ?? { date, bills: 0, bags: 0, sales: 0, profit: 0, exp: 0 };
+    const r = byDay.get(date) ?? { date, bills: 0, bags: 0, sales: 0, profit: 0, ham: 0, exp: 0 };
     byDay.set(date, r);
     return r;
   };
@@ -168,6 +168,7 @@ export default async function NmSalesPage({ searchParams }: Props) {
     r.bags += b.bags;
     r.sales += b.amount;
     r.profit += b.profit ?? 0;
+    r.ham += hamaliCharged(b);
   }
   for (const e of expRows) day(e.date).exp += Number(e.amount);
   const dayRows = [...byDay.values()].sort((a, b) => b.date.localeCompare(a.date));
@@ -177,6 +178,8 @@ export default async function NmSalesPage({ searchParams }: Props) {
   const profit = sum(lotRows, (l) => l.profit);
   const kg = sum(lotRows, (l) => l.kg);
   const exp = sum(expRows, (e) => Number(e.amount));
+  // Hamali paid out is in expenses; what customers pay on their bills comes back in.
+  const hamaliIn = sum(bills, hamaliCharged);
   const bagsReceived = sum(sentRows, (r) => r.received);
   const bagsToMain = sum(sentRows, (r) => r.toMain);
   const bagsToCold = sum(sentRows, (r) => r.toCold);
@@ -224,8 +227,9 @@ export default async function NmSalesPage({ searchParams }: Props) {
               ["Bags left there now", String(bagsLeft)],
               ["Sales", money(sales)],
               ["Profit on sales", money(profit)],
+              ["Hamali charged to customers", money(hamaliIn)],
               ["Expenses at New Mahavir", money(exp)],
-              ["Profit after expenses", money(profit - exp)],
+              ["Profit after expenses", money(profit + hamaliIn - exp)],
               ["Profit per kg", money(kg ? profit / kg : 0)],
             ]}
           />
@@ -361,9 +365,9 @@ export default async function NmSalesPage({ searchParams }: Props) {
                       <td className="py-2 pr-4 text-right tabular-nums">{money(d.profit)}</td>
                       <td className="py-2 pr-4 text-right tabular-nums">{money(d.exp)}</td>
                       <td
-                        className={`py-2 pr-0 text-right tabular-nums font-semibold ${d.profit - d.exp < 0 ? "text-destructive" : ""}`}
+                        className={`py-2 pr-0 text-right tabular-nums font-semibold ${d.profit + d.ham - d.exp < 0 ? "text-destructive" : ""}`}
                       >
-                        {money(d.profit - d.exp)}
+                        {money(d.profit + d.ham - d.exp)}
                       </td>
                     </tr>
                   ))}

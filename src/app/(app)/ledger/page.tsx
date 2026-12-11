@@ -1,5 +1,5 @@
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { getCustomerBalances } from "@/lib/queries";
+import { getCustomerBalances, hamaliCharged } from "@/lib/queries";
 import { getLedgerDay } from "@/lib/ledger-day";
 import { getLoanParties } from "@/lib/queries-loans";
 import { LOAN_IN, loanKindLabel } from "@/lib/loan-kinds";
@@ -67,6 +67,7 @@ export default async function LedgerPage({ searchParams }: Props) {
   const sales = bills.reduce((s, b) => s + b.total, 0);
   const credit = bills.reduce((s, b) => s + b.balance, 0);
   const profit = isOwner ? bills.reduce((s, b) => s + (b.profit ?? 0), 0) : 0;
+  const hamaliIn = bills.reduce((s, b) => s + hamaliCharged(b), 0);
 
   return (
     <div className="space-y-6">
@@ -166,10 +167,13 @@ export default async function LedgerPage({ searchParams }: Props) {
               ...(isOwner
                 ? ([["Profit on bills", money(profit)]] as [string, string][])
                 : []),
+              ...(isOwner
+                ? ([["Hamali charged to customers", money(hamaliIn)]] as [string, string][])
+                : []),
               ["Expenses", money(cashOut + upiOut)],
               ...(isOwner
                 ? ([
-                    ["Profit after expenses", money(profit - cashOut - upiOut)],
+                    ["Profit after expenses", money(profit + hamaliIn - cashOut - upiOut)],
                   ] as [string, string][])
                 : []),
             ]}

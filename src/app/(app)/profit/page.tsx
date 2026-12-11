@@ -7,7 +7,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { requireOwner } from "@/lib/auth-helpers";
-import { getAllBills } from "@/lib/queries";
+import { getAllBills, hamaliCharged } from "@/lib/queries";
 import { db, schema } from "@/db";
 import { atLoc, getCurrentLoc, locLabel } from "@/lib/loc";
 import { fmtDate, fyOf, money, pad2, r2, today } from "@/lib/format";
@@ -77,12 +77,15 @@ export default async function ProfitPage({ searchParams }: Props) {
   const kgSold = bills.reduce((s, b) => s + b.kg, 0);
   const sales = bills.reduce((s, b) => s + b.amount, 0);
   const exp = scopedExpenses.reduce((s, e) => s + Number(e.amount), 0);
+  // Hamali paid out is in expenses; the hamali customers pay on their bills
+  // comes back in, so it counts toward profit after expenses.
+  const hamaliIn = bills.reduce((s, b) => s + hamaliCharged(b), 0);
 
   // Day-wise profit — group bills + expenses by date (matches the top
   // "Expenses" tile, which also includes Hamali).
   const byDayMap = new Map<
     string,
-    { bills: number; bags: number; sales: number; profit: number; exp: number }
+    { bills: number; bags: number; sales: number; profit: number; ham: number; exp: number }
   >();
   for (const b of bills) {
     const row = byDayMap.get(b.date) ?? {
@@ -90,12 +93,14 @@ export default async function ProfitPage({ searchParams }: Props) {
       bags: 0,
       sales: 0,
       profit: 0,
+      ham: 0,
       exp: 0,
     };
     row.bills += 1;
     row.bags += b.bags;
     row.sales += b.amount;
     row.profit += b.profit ?? 0;
+    row.ham += hamaliCharged(b);
     byDayMap.set(b.date, row);
   }
   for (const e of scopedExpenses) {
@@ -104,6 +109,7 @@ export default async function ProfitPage({ searchParams }: Props) {
       bags: 0,
       sales: 0,
       profit: 0,
+      ham: 0,
       exp: 0,
     };
     row.exp += Number(e.amount);
@@ -117,6 +123,7 @@ export default async function ProfitPage({ searchParams }: Props) {
     bags: byDay.reduce((s, r) => s + r.bags, 0),
     sales: byDay.reduce((s, r) => s + r.sales, 0),
     profit: byDay.reduce((s, r) => s + r.profit, 0),
+    ham: byDay.reduce((s, r) => s + r.ham, 0),
     exp: byDay.reduce((s, r) => s + r.exp, 0),
   };
 
@@ -182,8 +189,9 @@ export default async function ProfitPage({ searchParams }: Props) {
           <SumGrid
             items={[
               ["Total profit", money(totalProfit)],
+              ["Hamali charged to customers", money(hamaliIn)],
               ["Expenses", money(exp)],
-              ["Profit after expenses", money(totalProfit - exp)],
+              ["Profit after expenses", money(totalProfit + hamaliIn - exp)],
               ["Sales (before hamali & GST)", money(sales)],
               ["Bills", String(bills.length)],
               ["Kg sold", r2(kgSold).toLocaleString("en-IN")],
@@ -212,6 +220,7 @@ export default async function ProfitPage({ searchParams }: Props) {
                     <th className="py-2 pr-4 text-right">Bags</th>
                     <th className="py-2 pr-4 text-right">Sales</th>
                     <th className="py-2 pr-4 text-right">Profit</th>
+                    <th className="py-2 pr-4 text-right">Hamali in</th>
                     <th className="py-2 pr-4 text-right">Expenses</th>
                     <th className="py-2 pr-4 text-right">Profit after expenses</th>
                   </tr>
@@ -228,11 +237,12 @@ export default async function ProfitPage({ searchParams }: Props) {
                       >
                         {money(r.profit)}
                       </td>
+                      <td className="py-2 pr-4 text-right">{money(r.ham)}</td>
                       <td className="py-2 pr-4 text-right">{money(r.exp)}</td>
                       <td
-                        className={`py-2 pr-4 text-right ${r.profit - r.exp < 0 ? "text-destructive" : ""}`}
+                        className={`py-2 pr-4 text-right ${r.profit + r.ham - r.exp < 0 ? "text-destructive" : ""}`}
                       >
-                        {money(r.profit - r.exp)}
+                        {money(r.profit + r.ham - r.exp)}
                       </td>
                     </tr>
                   ))}
@@ -246,11 +256,12 @@ export default async function ProfitPage({ searchParams }: Props) {
                     >
                       {money(dayTotals.profit)}
                     </td>
+                    <td className="py-2 pr-4 text-right">{money(dayTotals.ham)}</td>
                     <td className="py-2 pr-4 text-right">{money(dayTotals.exp)}</td>
                     <td
-                      className={`py-2 pr-4 text-right ${dayTotals.profit - dayTotals.exp < 0 ? "text-destructive" : ""}`}
+                      className={`py-2 pr-4 text-right ${dayTotals.profit + dayTotals.ham - dayTotals.exp < 0 ? "text-destructive" : ""}`}
                     >
-                      {money(dayTotals.profit - dayTotals.exp)}
+                      {money(dayTotals.profit + dayTotals.ham - dayTotals.exp)}
                     </td>
                   </tr>
                 </tbody>
