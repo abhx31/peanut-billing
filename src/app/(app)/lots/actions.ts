@@ -74,15 +74,34 @@ export async function addLot(input: z.input<typeof addLotSchema>): Promise<
   const { name, bags, costPerKg } = parsed.data;
   const isOwner = session.user.role === "owner";
   const loc = await getCurrentLoc();
+  // A lot with this name already active: a new purchase of the same quality
+  // (a new batch, with its own cost) may start only once the old batch has
+  // no bags left anywhere — then the old, empty batch is retired, so there is
+  // only ever one live lot per name and no bags get hidden.
   const same = await activeLotNamed(name);
   if (same) {
-    return {
-      ok: false,
-      error: `A lot called "${same.name}" already exists. Use + Bags on it instead of adding a new lot.`,
-    };
+    const old = (await getLotsWithStock()).find((l) => l.id === same.id);
+    const held = old
+      ? ([
+          [old.stkM, "Main store"],
+          [old.stkN, "New Mahavir"],
+          [old.stkC, "Cold storage"],
+        ] as const)
+          .filter(([n]) => n !== 0)
+          .map(([n, place]) => `${n} at ${place}`)
+      : [];
+    if (held.length) {
+      return {
+        ok: false,
+        error: `"${same.name}" still has ${held.join(", ")}. Use + Bags on it, or add the new batch once those are sold.`,
+      };
+    }
   }
 
   const lotId = await db.transaction(async (tx) => {
+    if (same) {
+      await tx.update(schema.lots).set({ deletedAt: new Date() }).where(eq(schema.lots.id, same.id));
+    }
     const [lot] = await tx
       .insert(schema.lots)
       .values({ name, createdBy: session.user.id })

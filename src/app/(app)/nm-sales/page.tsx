@@ -105,6 +105,55 @@ export default async function NmSalesPage({ searchParams }: Props) {
   };
   const noCost = lotRows.filter((l) => (l.kg > 0 || moved(l.lotId).received > 0) && !costs[l.lotId]);
 
+  // One row per lot name: a new purchase of the same quality is a new lot (a
+  // batch with its own cost), so batches of one name are added together. Each
+  // batch's own cost is still used for its profit and worth.
+  type Group = {
+    key: string;
+    name: string;
+    batches: number;
+    received: number;
+    toMain: number;
+    toCold: number;
+    sold: number;
+    left: number;
+    kg: number;
+    sales: number;
+    profit: number;
+    worth: number;
+    costs: number[];
+    anyNoCost: boolean;
+  };
+  const groupMap = new Map<string, Group>();
+  for (const l of lotRows) {
+    const key = l.name.trim().replace(/\s+/g, " ").toLowerCase();
+    const g = groupMap.get(key) ?? {
+      key, name: l.name, batches: 0, received: 0, toMain: 0, toCold: 0, sold: 0, left: 0,
+      kg: 0, sales: 0, profit: 0, worth: 0, costs: [], anyNoCost: false,
+    };
+    const m = moved(l.lotId);
+    g.batches += 1;
+    g.received += m.received;
+    g.toMain += m.toMain;
+    g.toCold += m.toCold;
+    g.sold += l.bags;
+    g.left += leftAtNm.get(l.lotId) ?? 0;
+    g.kg += l.kg;
+    g.sales += l.sales;
+    g.profit += l.profit;
+    g.worth += worth(l.lotId) ?? 0;
+    const c = Number(costs[l.lotId] ?? 0);
+    if (c) g.costs.push(c);
+    else if (l.kg > 0 || m.received > 0) g.anyNoCost = true;
+    groupMap.set(key, g);
+  }
+  const groups = [...groupMap.values()].sort((a, b) => b.sales - a.sales || a.name.localeCompare(b.name));
+  const costText = (g: Group) => {
+    if (g.costs.length === 0) return null;
+    const lo = Math.min(...g.costs), hi = Math.max(...g.costs);
+    return lo === hi ? money(lo) : `${money(lo)}–${money(hi)}`;
+  };
+
   // Day by day.
   type DayRow = { date: string; bills: number; bags: number; sales: number; profit: number; exp: number };
   const byDay = new Map<string, DayRow>();
@@ -195,7 +244,7 @@ export default async function NmSalesPage({ searchParams }: Props) {
           <CardTitle>By lot</CardTitle>
         </CardHeader>
         <CardContent>
-          {lotRows.length === 0 ? (
+          {groups.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nothing sent or sold in this period.</p>
           ) : (
             <div className="overflow-x-auto">
@@ -219,31 +268,41 @@ export default async function NmSalesPage({ searchParams }: Props) {
                   </tr>
                 </thead>
                 <tbody>
-                  {lotRows.map((l) => {
-                    const cost = costs[l.lotId];
+                  {groups.map((g) => {
+                    const cost = costText(g);
                     return (
-                      <tr key={l.lotId} className="border-b last:border-0">
-                        <td className="py-2 pr-4">{l.name}</td>
-                        <td className="py-2 pr-4 text-right tabular-nums">{moved(l.lotId).received}</td>
-                        <td className="py-2 pr-4 text-right tabular-nums">{moved(l.lotId).toMain || ""}</td>
-                        <td className="py-2 pr-4 text-right tabular-nums">{moved(l.lotId).toCold || ""}</td>
-                        <td className="py-2 pr-4 text-right tabular-nums">{l.bags}</td>
-                        <td className="py-2 pr-4 text-right tabular-nums">{leftAtNm.get(l.lotId) ?? 0}</td>
-                        <td className="py-2 pr-4 text-right tabular-nums">{r2(l.kg)}</td>
+                      <tr key={g.key} className="border-b last:border-0">
+                        <td className="py-2 pr-4">
+                          {g.name}
+                          {g.batches > 1 && (
+                            <span
+                              className="ml-1.5 text-xs text-muted-foreground"
+                              title="Bought in separate batches, each with its own cost"
+                            >
+                              ({g.batches} batches)
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 pr-4 text-right tabular-nums">{g.received}</td>
+                        <td className="py-2 pr-4 text-right tabular-nums">{g.toMain || ""}</td>
+                        <td className="py-2 pr-4 text-right tabular-nums">{g.toCold || ""}</td>
+                        <td className="py-2 pr-4 text-right tabular-nums">{g.sold}</td>
+                        <td className="py-2 pr-4 text-right tabular-nums">{g.left}</td>
+                        <td className="py-2 pr-4 text-right tabular-nums">{r2(g.kg)}</td>
                         <td className="py-2 pr-4 text-right tabular-nums">
-                          {l.kg ? money(l.sales / l.kg) : "—"}
+                          {g.kg ? money(g.sales / g.kg) : "—"}
+                        </td>
+                        <td className="py-2 pr-4 text-right tabular-nums whitespace-nowrap">
+                          {cost ?? <span className="text-destructive">not set</span>}
                         </td>
                         <td className="py-2 pr-4 text-right tabular-nums">
-                          {cost ? money(cost) : <span className="text-destructive">not set</span>}
+                          {g.received ? (g.worth ? money(g.worth) : "—") : ""}
                         </td>
-                        <td className="py-2 pr-4 text-right tabular-nums">
-                          {moved(l.lotId).received ? (worth(l.lotId) === null ? "—" : money(worth(l.lotId)!)) : ""}
-                        </td>
-                        <td className="py-2 pr-4 text-right tabular-nums">{money(l.sales)}</td>
+                        <td className="py-2 pr-4 text-right tabular-nums">{money(g.sales)}</td>
                         <td
-                          className={`py-2 pr-0 text-right tabular-nums font-semibold ${l.profit < 0 ? "text-destructive" : ""}`}
+                          className={`py-2 pr-0 text-right tabular-nums font-semibold ${g.profit < 0 ? "text-destructive" : ""}`}
                         >
-                          {money(l.profit)}
+                          {money(g.profit)}
                         </td>
                       </tr>
                     );

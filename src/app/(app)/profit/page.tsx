@@ -14,6 +14,7 @@ import { fmtDate, fyOf, money, pad2, r2, today } from "@/lib/format";
 import { SumGrid } from "@/components/sum-grid";
 import { FYFilter } from "./fy-filter";
 import { MonthFilter } from "./month-filter";
+import { StoreFilter } from "./store-filter";
 
 export const dynamic = "force-dynamic";
 
@@ -27,16 +28,24 @@ function monthLabel(month: string) {
   return `${MONTH_NAMES[Number(m) - 1]} ${y}`;
 }
 
-type Props = { searchParams: Promise<{ fy?: string; m?: string }> };
+type Props = { searchParams: Promise<{ fy?: string; m?: string; s?: string }> };
+
+/** Lots that share a name (case and spaces aside) are batches of one product. */
+const lotKey = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
 
 export default async function ProfitPage({ searchParams }: Props) {
   await requireOwner();
   const sp = await searchParams;
   const loc = await getCurrentLoc();
+  // "Both stores" adds the two stores' books together; otherwise just this one.
+  const both = sp.s === "all";
 
   const [allBills, expenses] = await Promise.all([
-    getAllBills(true, loc),
-    db.select().from(schema.expenses).where(atLoc(schema.expenses.loc, loc)),
+    getAllBills(true, both ? "all" : loc),
+    db
+      .select()
+      .from(schema.expenses)
+      .where(both ? undefined : atLoc(schema.expenses.loc, loc)),
   ]);
 
   const allFys = Array.from(
@@ -111,35 +120,60 @@ export default async function ProfitPage({ searchParams }: Props) {
     exp: byDay.reduce((s, r) => s + r.exp, 0),
   };
 
+  // One row per lot name. A new purchase of the same quality is a new lot (a
+  // batch with its own cost), so "MOBILE BRAND" can be two or more lots; each
+  // sale keeps its own batch's cost, and the rows add the batches together.
   const byLotMap = new Map<
     string,
-    { name: string; bags: number; kg: number; sales: number; profit: number; billIds: Set<string> }
+    {
+      name: string;
+      bags: number;
+      bagsMain: number;
+      bagsNm: number;
+      kg: number;
+      sales: number;
+      profit: number;
+      billIds: Set<string>;
+      lotIds: Set<string>;
+    }
   >();
   for (const b of bills) {
     for (const it of b.items) {
-      const row =
-        byLotMap.get(it.lotId) ??
-        { name: it.lotName, bags: 0, kg: 0, sales: 0, profit: 0, billIds: new Set<string>() };
+      const key = lotKey(it.lotName);
+      const row = byLotMap.get(key) ?? {
+        name: it.lotName,
+        bags: 0,
+        bagsMain: 0,
+        bagsNm: 0,
+        kg: 0,
+        sales: 0,
+        profit: 0,
+        billIds: new Set<string>(),
+        lotIds: new Set<string>(),
+      };
       row.bags += it.bags;
+      if (b.loc === "NM") row.bagsNm += it.bags;
+      else row.bagsMain += it.bags;
       row.kg += it.kg;
       row.sales += it.amount;
       row.profit += it.profit ?? 0;
       row.billIds.add(b.id);
-      byLotMap.set(it.lotId, row);
+      row.lotIds.add(it.lotId);
+      byLotMap.set(key, row);
     }
   }
-  // Keyed by lot id: different lots can share a name (e.g. two "GOLD" lots).
   const byLot = Array.from(byLotMap.entries())
-    .map(([lotId, l]) => ({ ...l, lotId, bills: l.billIds.size }))
+    .map(([key, l]) => ({ ...l, key, bills: l.billIds.size, batches: l.lotIds.size }))
     .sort((a, b) => b.profit - a.profit);
 
   return (
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle>Profit · {locLabel(loc)}</CardTitle>
+          <CardTitle>Profit · {both ? "Both stores" : locLabel(loc)}</CardTitle>
           <CardDescription>Accounting period runs 1 Apr – 31 Mar.</CardDescription>
           <CardAction>
+            <StoreFilter storeName={locLabel(loc)} both={both} />
             <FYFilter options={allFys} value={fy} />
             <MonthFilter options={monthOptions} value={month} />
           </CardAction>
@@ -241,6 +275,7 @@ export default async function ProfitPage({ searchParams }: Props) {
                     <th className="py-2 pr-4">Lot / quality</th>
                     <th className="py-2 pr-4 text-right">Bills</th>
                     <th className="py-2 pr-4 text-right">Bags</th>
+                    {both && <th className="py-2 pr-4 text-right">Main / NM</th>}
                     <th className="py-2 pr-4 text-right">Kg</th>
                     <th className="py-2 pr-4 text-right">Sales</th>
                     <th className="py-2 pr-4 text-right">Cost</th>
@@ -250,10 +285,25 @@ export default async function ProfitPage({ searchParams }: Props) {
                 </thead>
                 <tbody>
                   {byLot.map((l) => (
-                    <tr key={l.lotId} className="border-b last:border-0">
-                      <td className="py-2 pr-4">{l.name}</td>
+                    <tr key={l.key} className="border-b last:border-0">
+                      <td className="py-2 pr-4">
+                        {l.name}
+                        {l.batches > 1 && (
+                          <span
+                            className="ml-1.5 text-xs text-muted-foreground"
+                            title="Bought in separate batches, each with its own cost"
+                          >
+                            ({l.batches} batches)
+                          </span>
+                        )}
+                      </td>
                       <td className="py-2 pr-4 text-right">{l.bills}</td>
                       <td className="py-2 pr-4 text-right">{l.bags}</td>
+                      {both && (
+                        <td className="py-2 pr-4 text-right text-muted-foreground whitespace-nowrap">
+                          {l.bagsMain} / {l.bagsNm}
+                        </td>
+                      )}
                       <td className="py-2 pr-4 text-right">{r2(l.kg)}</td>
                       <td className="py-2 pr-4 text-right">{money(l.sales)}</td>
                       <td className="py-2 pr-4 text-right">{money(l.sales - l.profit)}</td>
@@ -273,6 +323,12 @@ export default async function ProfitPage({ searchParams }: Props) {
                     <td className="py-2 pr-4 text-right">
                       {byLot.reduce((s, l) => s + l.bags, 0)}
                     </td>
+                    {both && (
+                      <td className="py-2 pr-4 text-right text-muted-foreground whitespace-nowrap">
+                        {byLot.reduce((s, l) => s + l.bagsMain, 0)} /{" "}
+                        {byLot.reduce((s, l) => s + l.bagsNm, 0)}
+                      </td>
+                    )}
                     <td className="py-2 pr-4 text-right">{r2(kgSold)}</td>
                     <td className="py-2 pr-4 text-right">{money(sales)}</td>
                     <td className="py-2 pr-4 text-right">{money(sales - totalProfit)}</td>
@@ -299,6 +355,7 @@ export default async function ProfitPage({ searchParams }: Props) {
                 <thead>
                   <tr className="text-left text-muted-foreground border-b">
                     <th className="py-2 pr-4">Bill no.</th>
+                    {both && <th className="py-2 pr-4">Store</th>}
                     <th className="py-2 pr-4">Date</th>
                     <th className="py-2 pr-4">Customer</th>
                     <th className="py-2 pr-4">Lot</th>
@@ -308,9 +365,12 @@ export default async function ProfitPage({ searchParams }: Props) {
                   </tr>
                 </thead>
                 <tbody>
-                  {[...bills].reverse().map((b) => (
+                  {[...bills]
+                    .sort((a, b) => b.date.localeCompare(a.date) || b.no - a.no)
+                    .map((b) => (
                     <tr key={b.id} className="border-b last:border-0">
                       <td className="py-2 pr-4 font-mono">{pad2(b.no)}</td>
+                      {both && <td className="py-2 pr-4">{b.loc === "NM" ? "NM" : "Main"}</td>}
                       <td className="py-2 pr-4">{fmtDate(b.date)}</td>
                       <td className="py-2 pr-4">{b.customer}</td>
                       <td className="py-2 pr-4">{b.lotSummary}</td>
