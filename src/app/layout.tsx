@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
-import Script from "next/script";
 import "./globals.css";
 import { Providers } from "@/components/providers";
 
@@ -21,6 +20,12 @@ export const metadata: Metadata = {
   description: "Billing, stock, ledger and expenses for peanut traders",
 };
 
+// Applies the saved light / dark theme before the page is first drawn, so a
+// refresh doesn't flash light first. It must be a plain inline script in
+// <head>: a next/script "beforeInteractive" script only runs after the first
+// paint in the App Router. Keep in sync with src/components/theme-provider.tsx.
+const THEME_INIT = `(function(){try{var t=localStorage.getItem('theme');if(!t||t==='system'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}var d=document.documentElement;d.classList.toggle('dark',t==='dark');d.style.colorScheme=t}catch(e){}})();`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
@@ -28,11 +33,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       suppressHydrationWarning
       className={`${sans.variable} ${mono.variable} h-full antialiased`}
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
+      </head>
       <body className="min-h-full flex flex-col bg-background text-foreground font-sans">
-        {/* next/script with beforeInteractive runs before React hydrates and is
-            injected by Next directly into the HTML — not through the React tree —
-            so React 19's "scripts inside components" warning doesn't fire. */}
-        <Script src="/theme-init.js" strategy="beforeInteractive" />
         <Providers>{children}</Providers>
       </body>
     </html>
