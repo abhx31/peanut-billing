@@ -104,6 +104,7 @@ export function EditGstBillDialog({ billId, billNo, lots }: Props) {
   const [pending, startTransition] = useTransition();
 
   const [date, setDate] = useState("");
+  const [invoiceNo, setInvoiceNo] = useState(String(billNo));
   const [buyerName, setBuyerName] = useState("");
   const [gstPercent, setGstPercent] = useState("5");
   const [rows, setRows] = useState<Row[]>([]);
@@ -128,6 +129,7 @@ export function EditGstBillDialog({ billId, billNo, lots }: Props) {
       return;
     }
     setDate(data.date);
+    setInvoiceNo(String(data.no));
     setBuyerName(data.buyerName);
     setGstPercent(String(data.gstPercent));
     setRows(
@@ -190,6 +192,11 @@ export function EditGstBillDialog({ billId, billNo, lots }: Props) {
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
+    const no = Number(invoiceNo);
+    if (!Number.isInteger(no) || no <= 0) {
+      toast.error("Enter a valid invoice number.");
+      return;
+    }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       toast.error("Pick a valid date.");
       return;
@@ -208,6 +215,7 @@ export function EditGstBillDialog({ billId, billNo, lots }: Props) {
     startTransition(async () => {
       const res = await updateGstBill({
         billId,
+        no,
         date,
         gstPercent: num(gstPercent),
         items: rows.map((r) => ({
@@ -263,7 +271,22 @@ export function EditGstBillDialog({ billId, billNo, lots }: Props) {
           <p className="text-sm text-muted-foreground py-6">Loading…</p>
         ) : (
           <form onSubmit={submit} className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1">
+                <Label htmlFor="egb-no">Invoice no.</Label>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm text-muted-foreground font-mono">GST</span>
+                  <Input
+                    id="egb-no"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={invoiceNo}
+                    onChange={(e) => setInvoiceNo(e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+              </div>
               <div className="space-y-1">
                 <Label htmlFor="egb-date">Date</Label>
                 <Input
