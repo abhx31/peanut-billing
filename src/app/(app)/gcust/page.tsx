@@ -7,6 +7,7 @@ import { asc } from "drizzle-orm";
 import { GstCustomerForm } from "./gst-customer-form";
 import { FirmGstProfileForm } from "./firm-gst-profile-form";
 import { DeleteGstCustomerButton } from "./delete-gst-customer-button";
+import { EditGstCustomerDialog } from "./edit-gst-customer-dialog";
 import { fyOf, today } from "@/lib/format";
 import type { GstProfile } from "@/lib/gst-types";
 
@@ -33,7 +34,7 @@ export default async function GstCustomersPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Users className="h-4 w-4 text-primary" />
-            Add / edit GST customer
+            Add GST customer
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -71,9 +72,10 @@ export default async function GstCustomersPage() {
                       </td>
                       <td className="py-2 pr-4">{c.phone ?? ""}</td>
                       <td className="py-2 pr-0 text-right">
-                        {isOwner && (
-                          <DeleteGstCustomerButton id={c.id} name={c.name} />
-                        )}
+                        <div className="flex gap-1 justify-end items-center">
+                          <EditGstCustomerDialog customer={c} />
+                          {isOwner && <DeleteGstCustomerButton id={c.id} name={c.name} />}
+                        </div>
                       </td>
                     </tr>
                   ))}
