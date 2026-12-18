@@ -384,7 +384,7 @@ export default async function LedgerPage({ searchParams }: Props) {
                   <tr className="text-left text-muted-foreground border-b">
                     <th className="py-2 pr-4 text-right">Amount</th>
                     <th className="py-2 pr-4">Note</th>
-                    {canEditClosing && <th className="py-2 pr-0" />}
+                    <th className="py-2 pr-0" />
                   </tr>
                 </thead>
                 <tbody>
@@ -394,25 +394,25 @@ export default async function LedgerPage({ searchParams }: Props) {
                       <td className="py-2 pr-4 text-xs text-muted-foreground">
                         {d.note || "—"}
                       </td>
-                      {canEditClosing && (
-                        <td className="py-2 pr-0 text-right">
-                          <div className="flex gap-1 justify-end items-center">
-                            <CashDepositDialog
-                              mode="edit"
-                              id={d.id}
-                              initialDate={d.date}
-                              initialAmount={Number(d.amount)}
-                              initialNote={d.note ?? ""}
-                              toMain={loc === "NM"}
-                            />
+                      <td className="py-2 pr-0 text-right">
+                        <div className="flex gap-1 justify-end items-center">
+                          <CashDepositDialog
+                            mode="edit"
+                            id={d.id}
+                            initialDate={d.date}
+                            initialAmount={Number(d.amount)}
+                            initialNote={d.note ?? ""}
+                            toMain={loc === "NM"}
+                          />
+                          {canEditClosing && (
                             <DeleteCashDepositButton
                               id={d.id}
                               amount={d.amount}
                               toMain={loc === "NM"}
                             />
-                          </div>
-                        </td>
-                      )}
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db, schema } from "@/db";
-import { requireOwnerOrEditor } from "@/lib/auth-helpers";
+import { requireOwnerOrEditor, requireSession } from "@/lib/auth-helpers";
 import { closedDateError } from "@/lib/year-close";
 import { getCurrentLoc } from "@/lib/loc";
 
@@ -22,8 +22,10 @@ const saveSchema = z.object({
   note: z.string().max(300).optional(),
 });
 
+// Anyone can record or correct a deposit (staff carry the cash); deleting one
+// is owner / editor only.
 export async function addCashDeposit(input: z.input<typeof saveSchema>): Promise<Result> {
-  const session = await requireOwnerOrEditor();
+  const session = await requireSession();
   const parsed = saveSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input." };
@@ -48,7 +50,7 @@ const updateSchema = saveSchema.extend({ id: z.string().uuid() });
 export async function updateCashDeposit(
   input: z.input<typeof updateSchema>,
 ): Promise<Result> {
-  await requireOwnerOrEditor();
+  await requireSession();
   const parsed = updateSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input." };
