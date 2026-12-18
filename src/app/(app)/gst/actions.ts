@@ -1,12 +1,12 @@
 "use server";
 
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { requireSession } from "@/lib/auth-helpers";
 import { closedDateError } from "@/lib/year-close";
-import { fyOf, r2, roundRupee } from "@/lib/format";
+import { fyOf, pad2, r2, roundRupee } from "@/lib/format";
 import { errorMessage } from "@/lib/errors";
 import { getCurrentLoc } from "@/lib/loc";
 import type {
@@ -28,6 +28,8 @@ const itemSchema = z.object({
 });
 
 const saveGstBillSchema = z.object({
+  /** Invoice number typed on the form; left out = the next number in the series. */
+  no: z.number().int().positive().optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   buyerId: z.string().uuid(),
   consigneeId: z.string().uuid().optional(),
@@ -165,10 +167,25 @@ export async function saveGstBill(
 
   try {
     const result = await db.transaction(async (tx) => {
-      const noRes = await tx.execute<{ no: number }>(
-        sql`select next_gst_invoice_no(${fy}) as no`,
-      );
-      const no = noRes.rows[0].no;
+      // GST numbers are one series for the whole firm per financial year. A
+      // number typed on the form is used if no other invoice that year has
+      // it (under the same lock the automatic numbering takes).
+      let no: number;
+      if (d.no) {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"gst_fy:" + fy}))`);
+        const [taken] = await tx
+          .select({ id: schema.bills.id })
+          .from(schema.bills)
+          .where(and(eq(schema.bills.kind, "gst"), eq(schema.bills.fy, fy), eq(schema.bills.no, d.no)))
+          .limit(1);
+        if (taken) throw new Error(`GST ${pad2(d.no)} is already used in FY ${fy}. Pick another number.`);
+        no = d.no;
+      } else {
+        const noRes = await tx.execute<{ no: number }>(
+          sql`select next_gst_invoice_no(${fy}) as no`,
+        );
+        no = noRes.rows[0].no;
+      }
 
       const lotIds = Array.from(new Set(items.map((i) => i.lotId)));
       const lots = await tx
@@ -329,6 +346,8 @@ const editItemSchema = z.object({
 
 const editGstBillSchema = z.object({
   billId: z.string().uuid(),
+  /** Invoice number; left out = keep the current one. */
+  no: z.number().int().positive().optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   gstPercent: z.number().min(0).max(28),
   items: z.array(editItemSchema).min(1),
@@ -382,6 +401,28 @@ export async function updateGstBill(
   }
   const closedNew = await closedDateError(d.date);
   if (closedNew) return { ok: false, error: closedNew };
+
+  // GST invoice numbers are one series for the whole firm per financial year
+  // (both stores), so a new number must not already be used in that year.
+  const newFy = d.date !== bill.date ? fyOf(d.date) : bill.fy;
+  const newNo = d.no ?? bill.no;
+  if (newNo !== bill.no || newFy !== bill.fy) {
+    const [taken] = await db
+      .select({ id: schema.bills.id })
+      .from(schema.bills)
+      .where(
+        and(
+          eq(schema.bills.kind, "gst"),
+          eq(schema.bills.fy, newFy),
+          eq(schema.bills.no, newNo),
+          ne(schema.bills.id, bill.id),
+        ),
+      )
+      .limit(1);
+    if (taken) {
+      return { ok: false, error: `GST ${pad2(newNo)} is already used in FY ${newFy}. Pick another number.` };
+    }
+  }
 
   const itemsOnBill = new Map(bill.items.map((i) => [i.id, i]));
   for (const it of d.items) {
@@ -501,6 +542,7 @@ export async function updateGstBill(
         update.date = d.date;
         update.fy = fyOf(d.date);
       }
+      if (newNo !== bill.no) update.no = newNo;
       await tx.update(schema.bills).set(update).where(eq(schema.bills.id, d.billId));
     });
 
@@ -509,7 +551,7 @@ export async function updateGstBill(
     revalidatePath("/dashboard");
     revalidatePath("/stock");
     revalidatePath("/balances");
-    return { ok: true, billId: d.billId, no: bill.no, fy: d.date !== bill.date ? fyOf(d.date) : bill.fy };
+    return { ok: true, billId: d.billId, no: newNo, fy: newFy };
   } catch (err) {
     return {
       ok: false,

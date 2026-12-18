@@ -71,6 +71,9 @@ export function GstBillForm({
 
   const [date, setDate] = useState(today());
   const [buyerId, setBuyerId] = useState("");
+  // Invoice number: the suggested next one unless typed over.
+  const [invoiceNoEdit, setInvoiceNoEdit] = useState<string | null>(null);
+  const invoiceNoText = invoiceNoEdit ?? String(nextInvoiceNo);
   const [consigneeSame, setConsigneeSame] = useState(true);
   const [consigneeId, setConsigneeId] = useState("");
   const [gstPercent, setGstPercent] = useState("5");
@@ -317,12 +320,20 @@ export function GstBillForm({
       toast.error("Pick a buyer.");
       return;
     }
+    const chosenNo = Number(invoiceNoText);
+    if (!Number.isInteger(chosenNo) || chosenNo <= 0) {
+      toast.error("Enter a valid invoice number.");
+      return;
+    }
     if (items.length === 0) {
       toast.error("Add at least one lot.");
       return;
     }
     startTransition(async () => {
       const res = await saveGstBill({
+        // Only a number typed over the suggestion is sent; otherwise the
+        // server takes the next free one (safe if two people save at once).
+        no: chosenNo !== nextInvoiceNo ? chosenNo : undefined,
         date,
         buyerId,
         consigneeId: consigneeSame ? buyerId : consigneeId,
@@ -363,6 +374,7 @@ export function GstBillForm({
         return;
       }
       draft.clear();
+      setInvoiceNoEdit(null);
       toast.success(`Saved GST invoice ${res.no} · ${res.fy}`);
       if (mode === "save-view") {
         window.open(`/bills/${res.billId}/print`, "_blank");
@@ -389,9 +401,22 @@ export function GstBillForm({
               {intra ? "Intra-state (CGST + SGST)" : "Inter-state (IGST)"}
             </Badge>
           </CardTitle>
-          <p className="text-sm font-semibold">
-            Invoice no. {nextInvoiceNo} · period {currentFy}
-          </p>
+          <div className="flex items-center gap-2 flex-wrap text-sm font-semibold">
+            <Label htmlFor="g-no" className="font-semibold">
+              Invoice no.
+            </Label>
+            <span className="font-mono text-muted-foreground">GST</span>
+            <Input
+              id="g-no"
+              type="number"
+              min="1"
+              step="1"
+              value={invoiceNoText}
+              onChange={(e) => setInvoiceNoEdit(e.target.value)}
+              className="h-8 w-24 font-mono"
+            />
+            <span className="font-normal text-muted-foreground">· period {currentFy}</span>
+          </div>
         </CardHeader>
         <CardContent className="space-y-6">
           <div className="grid gap-4 sm:grid-cols-2">
