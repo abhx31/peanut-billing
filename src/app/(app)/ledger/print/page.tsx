@@ -1,4 +1,5 @@
 import { getLedgerDay } from "@/lib/ledger-day";
+import { hamaliCharged } from "@/lib/queries";
 import { requireSession } from "@/lib/auth-helpers";
 import { getCurrentLoc, locLabel } from "@/lib/loc";
 import { fmtDate, money, pad2, r2, today } from "@/lib/format";
@@ -34,6 +35,7 @@ export default async function PrintLedgerPage({ searchParams }: Props) {
   const sales = bills.reduce((s, b) => s + b.total, 0);
   const credit = bills.reduce((s, b) => s + b.balance, 0);
   const profit = isOwner ? bills.reduce((s, b) => s + (b.profit ?? 0), 0) : 0;
+  const hamaliIn = bills.reduce((s, b) => s + hamaliCharged(b), 0);
 
   return (
     <div className="bg-white text-black min-h-screen p-6 print:min-h-0 print:p-0 mx-auto max-w-3xl text-sm">
@@ -69,9 +71,14 @@ export default async function PrintLedgerPage({ searchParams }: Props) {
         <Row label="Sales (total)" value={money(sales)} />
         <Row label="Balance given (credit)" value={money(credit)} />
         {isOwner && <Row label="Profit on bills" value={money(profit)} />}
+        {isOwner && <Row label="Hamali charged to customers" value={money(hamaliIn)} />}
         <Row label="Expenses" value={money(cashOut + upiOut)} />
         {isOwner && (
-          <Row label="Profit after expenses" value={money(profit - cashOut - upiOut)} strong />
+          <Row
+            label="Profit after expenses"
+            value={money(profit + hamaliIn - cashOut - upiOut)}
+            strong
+          />
         )}
       </Section>
 

@@ -1,5 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { requireOwnerOrEditor } from "@/lib/auth-helpers";
+import { requireSession } from "@/lib/auth-helpers";
 import { getAllCashDeposits } from "@/lib/queries";
 import { getCurrentLoc, locLabel } from "@/lib/loc";
 import { fmtDate, money } from "@/lib/format";
@@ -9,7 +9,9 @@ import { DeleteCashDepositButton } from "./delete-cash-deposit-button";
 export const dynamic = "force-dynamic";
 
 export default async function CashDepositsPage() {
-  await requireOwnerOrEditor();
+  const session = await requireSession();
+  // Anyone can record or correct a deposit; deleting one is owner / editor only.
+  const canDelete = session.user.role === "owner" || session.user.role === "editor";
   const loc = await getCurrentLoc();
   const deposits = await getAllCashDeposits(loc);
   const total = deposits.reduce((s, d) => s + Number(d.amount), 0);
@@ -77,7 +79,9 @@ export default async function CashDepositsPage() {
                             initialNote={d.note ?? ""}
                             toMain={toMain}
                           />
-                          <DeleteCashDepositButton id={d.id} amount={d.amount} toMain={toMain} />
+                          {canDelete && (
+                            <DeleteCashDepositButton id={d.id} amount={d.amount} toMain={toMain} />
+                          )}
                         </div>
                       </td>
                     </tr>

@@ -1,5 +1,5 @@
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { getCustomerBalances } from "@/lib/queries";
+import { getCustomerBalances, hamaliCharged } from "@/lib/queries";
 import { getLedgerDay } from "@/lib/ledger-day";
 import { getLoanParties } from "@/lib/queries-loans";
 import { LOAN_IN, loanKindLabel } from "@/lib/loan-kinds";
@@ -67,6 +67,7 @@ export default async function LedgerPage({ searchParams }: Props) {
   const sales = bills.reduce((s, b) => s + b.total, 0);
   const credit = bills.reduce((s, b) => s + b.balance, 0);
   const profit = isOwner ? bills.reduce((s, b) => s + (b.profit ?? 0), 0) : 0;
+  const hamaliIn = bills.reduce((s, b) => s + hamaliCharged(b), 0);
 
   return (
     <div className="space-y-6">
@@ -166,10 +167,13 @@ export default async function LedgerPage({ searchParams }: Props) {
               ...(isOwner
                 ? ([["Profit on bills", money(profit)]] as [string, string][])
                 : []),
+              ...(isOwner
+                ? ([["Hamali charged to customers", money(hamaliIn)]] as [string, string][])
+                : []),
               ["Expenses", money(cashOut + upiOut)],
               ...(isOwner
                 ? ([
-                    ["Profit after expenses", money(profit - cashOut - upiOut)],
+                    ["Profit after expenses", money(profit + hamaliIn - cashOut - upiOut)],
                   ] as [string, string][])
                 : []),
             ]}
@@ -380,7 +384,7 @@ export default async function LedgerPage({ searchParams }: Props) {
                   <tr className="text-left text-muted-foreground border-b">
                     <th className="py-2 pr-4 text-right">Amount</th>
                     <th className="py-2 pr-4">Note</th>
-                    {canEditClosing && <th className="py-2 pr-0" />}
+                    <th className="py-2 pr-0" />
                   </tr>
                 </thead>
                 <tbody>
@@ -390,25 +394,25 @@ export default async function LedgerPage({ searchParams }: Props) {
                       <td className="py-2 pr-4 text-xs text-muted-foreground">
                         {d.note || "—"}
                       </td>
-                      {canEditClosing && (
-                        <td className="py-2 pr-0 text-right">
-                          <div className="flex gap-1 justify-end items-center">
-                            <CashDepositDialog
-                              mode="edit"
-                              id={d.id}
-                              initialDate={d.date}
-                              initialAmount={Number(d.amount)}
-                              initialNote={d.note ?? ""}
-                              toMain={loc === "NM"}
-                            />
+                      <td className="py-2 pr-0 text-right">
+                        <div className="flex gap-1 justify-end items-center">
+                          <CashDepositDialog
+                            mode="edit"
+                            id={d.id}
+                            initialDate={d.date}
+                            initialAmount={Number(d.amount)}
+                            initialNote={d.note ?? ""}
+                            toMain={loc === "NM"}
+                          />
+                          {canEditClosing && (
                             <DeleteCashDepositButton
                               id={d.id}
                               amount={d.amount}
                               toMain={loc === "NM"}
                             />
-                          </div>
-                        </td>
-                      )}
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

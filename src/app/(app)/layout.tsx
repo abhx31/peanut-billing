@@ -19,6 +19,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     { href: "/nm", label: "Bag transfers", icon: "nm" },
     { href: "/ledger", label: "Daily ledger", icon: "ledger" },
     { href: "/expenses", label: "Expenses", icon: "expenses" },
+    { href: "/cash-deposits", label: "Cash deposits", icon: "cashDeposits" },
     { href: "/loans", label: "Loans", icon: "loans" },
     { href: "/hamali", label: "Hamali", icon: "hamali" },
     { href: "/cj", label: "CJ", icon: "cj" },
@@ -31,7 +32,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       ? ([
           { href: "/gstp", label: "GST purchase", icon: "gst" },
           { href: "/patti-payments", label: "Payments recorded", icon: "pattiPayments" },
-          { href: "/cash-deposits", label: "Cash deposits", icon: "cashDeposits" },
           { href: "/profit", label: "Profit", icon: "profit" },
         ] as NavItem[])
       : []),
